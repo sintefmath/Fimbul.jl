@@ -34,6 +34,10 @@ export ftes
 export coaxial_bhe
 export magmatic_intrusion
 export egg_geothermal, egg_geothermal_doublet, egg_ates
+# Quantities of interest
+export qoi_well_names, qoi_report_times, qoi_report_steps
+export well_timeseries, combined_well_timeseries
+export integrate_timeseries, cumulative_timeseries, first_crossing_time
 # Other utilities
 export thermal_radius_aquifer
 # Two-phase geothermal
@@ -68,6 +72,8 @@ include("wells/rest_control.jl")
 include("cases/cases.jl")
 # Optimization
 include("optimization/objectives.jl")
+# Quantities of interest
+include("qoi/utils.jl")
 # Other utilities
 include("utils.jl")
 # Externals
