@@ -35,9 +35,19 @@ export coaxial_bhe
 export magmatic_intrusion
 export egg_geothermal, egg_geothermal_doublet, egg_ates
 # Quantities of interest
-export qoi_well_names, qoi_report_times, qoi_report_steps
+export QoIData, QoIObjective
+export qoi_well_names, qoi_report_times, qoi_report_steps, qoi_schedule_steps
 export well_timeseries, combined_well_timeseries
+export well_tracer_timeseries, combined_well_tracer_timeseries
+export well_enthalpy_at_temperature, well_relative_power, well_initial_temperature
+export well_top_pressure, qoi_reference_pressure, initial_reservoir_temperature
 export integrate_timeseries, cumulative_timeseries, first_crossing_time
+export production_temperature, injection_temperature
+export thermal_power, produced_energy, hydraulic_power
+export parasitic_power, parasitic_loss_fraction, coefficient_of_performance
+export lifetime, thermal_breakthrough_time, tracer_breakthrough_time, thermal_retardation
+export levelized_cost_of_heat, levelized_cost_of_energy
+export storage_periods, storage_cycles, charged_heat, discharged_heat, recovery_efficiency, mass_recovery
 # Other utilities
 export thermal_radius_aquifer
 # Two-phase geothermal
@@ -74,6 +84,9 @@ include("cases/cases.jl")
 include("optimization/objectives.jl")
 # Quantities of interest
 include("qoi/utils.jl")
+include("qoi/production.jl")
+include("qoi/storage.jl")
+include("qoi/objective.jl")
 # Other utilities
 include("utils.jl")
 # Externals
