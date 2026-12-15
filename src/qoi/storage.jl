@@ -1,184 +1,264 @@
 # Quantities of interest for thermal energy storage (ATES, BTES, ...). Periods
-# are inferred from the schedule of the case: consecutive report steps with the
-# same forces form a segment, which is classified as charging, discharging or
-# rest from the net energy the selected wells put into the reservoir.
-# Consecutive segments of the same kind are merged into one period.
+# are taken from the schedule of the case, so that they do not depend on the
+# simulated states: consecutive report steps with the same forces form a
+# segment, which is classified as charging, discharging or rest from the well
+# controls. Consecutive segments of the same kind are merged into one period.
 
 """
-    storage_periods(case, result;
-        wells = :all,
-        reference_temperature = :initial,
-        reference_pressure = :mean,
-        tolerance = 1e-3
-    )
+    storage_periods(case; charge_temperature = :auto)
 
-Charge, discharge and rest periods of a storage case. Returns a vector of named
-tuples with fields
+Charge, discharge and rest periods of the schedule of a storage case. Returns a
+vector of named tuples with fields
 
 - `kind`: `:charge`, `:discharge` or `:rest`,
 - `steps`: range of report steps in the period,
-- `start`, `stop`: start and end time of the period [s],
-- `energy`: net energy put into the reservoir by the selected wells during the
-  period [J] (positive when charging),
-- `injected_mass`, `produced_mass`: mass injected and produced by the selected
-  wells during the period [kg] (both positive).
+- `start`, `stop`: start and end time of the period [s].
 
-A segment is classified as rest if the absolute value of its energy is below
-`tolerance` times the largest absolute energy of all segments.
-
-The energy of each well is computed relative to a common reference state, by
-default the initial reservoir temperature at the mean well pressure (see
-[`well_relative_power`](@ref)). For a balanced storage, where the selected
-wells inject and produce the same mass (all wells of an ATES doublet, or a
-closed-loop BTES), the reference cancels. To get the heat stored above the
-ambient temperature by the hot side only, select the hot well(s), e.g.
-`wells = :Hot`.
+A segment of report steps with the same forces is a rest period if no well has
+an `InjectorControl`. Otherwise, it is a charge period if the highest injection
+temperature of the wells (`InjectorControl` with a finite temperature) is above
+`charge_temperature` [K], and a discharge period if not. The default `:auto`
+uses the midpoint between the lowest and highest injection temperature of all
+segments, or the initial reservoir temperature (see
+[`initial_reservoir_temperature`](@ref)) if all segments inject at the same
+temperature.
 """
-function storage_periods(data::QoIData;
-        wells = :all,
-        reference_temperature = :initial,
-        reference_pressure = :mean,
-        tolerance = 1e-3
-    )
-    t = qoi_report_times(data)
-    dt = qoi_report_steps(data)
-    n = length(t)
-    P = combined_well_timeseries(data, :power;
-        wells = wells,
-        reference_temperature = reference_temperature,
-        reference_pressure = reference_pressure
-    )
-    q_inj = combined_well_timeseries(data, :mass_rate, wells = wells, flow = :injection)
-    q_prod = -combined_well_timeseries(data, :mass_rate, wells = wells, flow = :production)
-    # Segments of outputs with the same forces (the forces of each output are
-    # those of its schedule step)
-    forces = data.forces
+function storage_periods(case::JutulCase; charge_temperature = :auto)
+    model = case.model
+    forces = case.forces
+    nstep = length(case.dt)
+    forces isa AbstractVector || (forces = fill(forces, nstep))
+    wells = qoi_well_names(model)
+    t = cumsum(Float64.(case.dt))
+    # Segments of report steps with the same forces
     bounds = [1]
-    for i in 2:n
+    for i in 2:nstep
         forces[i] === forces[i-1] || push!(bounds, i)
     end
-    push!(bounds, n + 1)
+    push!(bounds, nstep + 1)
     segments = [bounds[k]:(bounds[k+1] - 1) for k in 1:(length(bounds) - 1)]
-    energy = [sum(P[s] .* dt[s]) for s in segments]
-    E_max = maximum(abs, energy)
-    kinds = map(energy) do E
-        abs(E) <= tolerance*E_max ? :rest : (E > 0 ? :charge : :discharge)
+    # Highest injection temperature in each segment (nothing for rest)
+    T_inj = map(segments) do s
+        f = forces[first(s)]
+        T = -Inf
+        injecting = false
+        for w in wells
+            ctrl = _well_control(model, f, w)
+            ctrl isa InjectorControl || continue
+            injecting = true
+            Tw = ctrl.temperature
+            isfinite(Tw) && (T = max(T, Tw))
+        end
+        injecting ? T : nothing
     end
+    operating = filter(!isnothing, T_inj)
+    if charge_temperature === :auto
+        T_lo, T_hi = isempty(operating) ? (0.0, 0.0) : extrema(operating)
+        T_c = T_hi > T_lo ? (T_lo + T_hi)/2 : initial_reservoir_temperature(case)
+    elseif charge_temperature isa Real
+        T_c = charge_temperature
+    else
+        error("charge_temperature must be :auto or a temperature [K], was $charge_temperature.")
+    end
+    kinds = map(T -> isnothing(T) ? :rest : (T > T_c ? :charge : :discharge), T_inj)
     # Merge consecutive segments of the same kind
-    periods = []
-    for (s, k, E) in zip(segments, kinds, energy)
-        m_inj = sum(q_inj[s] .* dt[s])
-        m_prod = sum(q_prod[s] .* dt[s])
+    periods = NamedTuple{(:kind, :steps, :start, :stop), Tuple{Symbol, UnitRange{Int}, Float64, Float64}}[]
+    for (s, k) in zip(segments, kinds)
         if !isempty(periods) && periods[end].kind == k
             prev = periods[end]
-            periods[end] = (kind = k, steps = first(prev.steps):last(s),
-                start = prev.start, stop = t[last(s)], energy = prev.energy + E,
-                injected_mass = prev.injected_mass + m_inj, produced_mass = prev.produced_mass + m_prod)
+            periods[end] = (kind = k, steps = first(prev.steps):last(s), start = prev.start, stop = t[last(s)])
         else
             start = first(s) == 1 ? 0.0 : t[first(s) - 1]
-            push!(periods, (kind = k, steps = s, start = start, stop = t[last(s)], energy = E,
-                injected_mass = m_inj, produced_mass = m_prod))
+            push!(periods, (kind = k, steps = s, start = start, stop = t[last(s)]))
         end
     end
-    return [p for p in periods]
+    return periods
 end
 
 """
-    charged_heat(case, result; kwargs...)
-
-Heat [J] put into the reservoir by the selected wells in each charge period (see
-[`storage_periods`](@ref) for the keyword arguments). Use `sum` or `mean` on the
-result for totals or averages.
-"""
-function charged_heat(data::QoIData; kwargs...)
-    periods = storage_periods(data; kwargs...)
-    return [p.energy for p in periods if p.kind == :charge]
-end
-
-"""
-    discharged_heat(case, result; kwargs...)
-
-Heat [J] taken out of the reservoir by the selected wells in each discharge
-period (positive, see [`storage_periods`](@ref)).
-"""
-function discharged_heat(data::QoIData; kwargs...)
-    periods = storage_periods(data; kwargs...)
-    return [-p.energy for p in periods if p.kind == :discharge]
-end
-
-"""
-    storage_cycles(case, result; kwargs...)
+    storage_cycles(case; charge_temperature = :auto)
 
 Storage cycles as pairs `(charge, discharge)` of periods from
 [`storage_periods`](@ref), each charge period paired with the first discharge
 period that follows it. A charge period without a following discharge period
 is not included.
 """
-function storage_cycles(data::QoIData; kwargs...)
-    periods = storage_periods(data; kwargs...)
-    cycles = []
-    charge = nothing
-    for p in periods
+function storage_cycles(case::JutulCase; kwargs...)
+    return _cycles(storage_periods(case; kwargs...))
+end
+
+function _cycles(periods)
+    cycles = NamedTuple{(:charge, :discharge), Tuple{Int, Int}}[]
+    charge = 0
+    for (i, p) in enumerate(periods)
         if p.kind == :charge
-            charge = p
-        elseif p.kind == :discharge && !isnothing(charge)
-            push!(cycles, (charge = charge, discharge = p))
-            charge = nothing
+            charge = i
+        elseif p.kind == :discharge && charge > 0
+            push!(cycles, (charge = charge, discharge = i))
+            charge = 0
         end
     end
     return cycles
 end
 
 """
-    recovery_efficiency(case, result; cumulative = false, kwargs...)
+    PerPeriodQoI(q::StepQoI, case;
+        kind = :charge,
+        cycles = false,
+        cumulative = false,
+        charge_temperature = :auto
+    )
 
-Recovery efficiency of each storage cycle (see [`storage_cycles`](@ref) and
-[`storage_periods`](@ref) for the keyword arguments): heat discharged divided by
-heat charged. With `cumulative = true`, the ratio of the cumulative discharged
-and charged heat up to and including each cycle.
+Time integral of `q` over each storage period of the given `kind` (`:charge`,
+`:discharge` or `:rest`, see [`storage_periods`](@ref)). With `cycles = true`,
+only the charge and discharge periods of complete cycles are included (see
+[`storage_cycles`](@ref)), so that charge and discharge values of the same
+cycle line up. With `cumulative = true`, the cumulative sum over the periods.
+"""
+struct PerPeriodQoI{Q <: StepQoI} <: GeothermalQoI
+    qoi::Q
+    period_of_step::Vector{Int} # index of the counted period of each report step, 0 if not counted
+    n::Int
+    cumulative::Bool
+end
+
+function PerPeriodQoI(q::StepQoI, case::JutulCase;
+        kind = :charge,
+        cycles = false,
+        cumulative = false,
+        charge_temperature = :auto
+    )
+    kind in (:charge, :discharge, :rest) || error("kind must be :charge, :discharge or :rest, was $kind.")
+    periods = storage_periods(case, charge_temperature = charge_temperature)
+    if cycles
+        kind == :rest && error("Rest periods are not part of cycles.")
+        selected = [c[kind] for c in _cycles(periods)]
+    else
+        selected = findall(p -> p.kind == kind, periods)
+    end
+    period_of_step = zeros(Int, length(case.dt))
+    for (k, i) in enumerate(selected)
+        period_of_step[periods[i].steps] .= k
+    end
+    return PerPeriodQoI(q, period_of_step, length(selected), cumulative)
+end
+
+function compute(q::PerPeriodQoI, ctx::QoIContext)
+    v = compute(q.qoi, ctx)
+    dt = _context_dt(ctx)
+    period = q.period_of_step[_context_steps(ctx)]
+    out = _promote([sum(v[period .== k] .* dt[period .== k]) for k in 1:q.n])
+    return q.cumulative ? cumsum(out) : out
+end
+
+"""
+    ChargedHeatQoI(case; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
+
+Heat [J] put into the reservoir in each charge period: the time integral of
+minus the [`ThermalPowerQoI`](@ref) (which gets the remaining keyword
+arguments, e.g. `wells`). See [`PerPeriodQoI`](@ref) for the other keyword
+arguments. Use `sum` on the result for the total.
+
+The power of each well is relative to a common reference state, by default
+the initial reservoir temperature at the mean well pressure. For a balanced
+storage, where the selected wells inject and produce the same mass (all wells
+of an ATES doublet, or a closed-loop BTES), the reference cancels. To get the
+heat stored above the reference temperature by the hot side only, select the
+hot well(s), e.g. `wells = :Hot`.
+"""
+struct ChargedHeatQoI{Q} <: DerivedQoI
+    qoi::Q
+end
+
+inner_qoi(q::ChargedHeatQoI) = q.qoi
+
+function ChargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
+    P = -ThermalPowerQoI(case; kwargs...)
+    return ChargedHeatQoI(PerPeriodQoI(P, case; kind = :charge, cycles = cycles,
+        cumulative = cumulative, charge_temperature = charge_temperature))
+end
+
+"""
+    DischargedHeatQoI(case; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
+
+Heat [J] taken out of the reservoir in each discharge period (positive), see
+[`ChargedHeatQoI`](@ref).
+"""
+struct DischargedHeatQoI{Q} <: DerivedQoI
+    qoi::Q
+end
+
+inner_qoi(q::DischargedHeatQoI) = q.qoi
+
+function DischargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
+    P = ThermalPowerQoI(case; kwargs...)
+    return DischargedHeatQoI(PerPeriodQoI(P, case; kind = :discharge, cycles = cycles,
+        cumulative = cumulative, charge_temperature = charge_temperature))
+end
+
+"""
+    MassRecoveryQoI(case; wells = :all, cumulative = false, charge_temperature = :auto)
+
+Mass recovery of each storage cycle (see [`storage_cycles`](@ref)): mass
+produced by the selected wells during the discharge period divided by the mass
+injected during the charge period. This is one for a balanced storage. With
+`cumulative = true`, the ratio of the cumulative masses up to and including
+each cycle.
+"""
+struct MassRecoveryQoI{R} <: DerivedQoI
+    ratio::R
+end
+
+inner_qoi(q::MassRecoveryQoI) = q.ratio
+
+function MassRecoveryQoI(case::JutulCase; wells = :all, cumulative = false, charge_temperature = :auto)
+    kw = (cycles = true, cumulative = cumulative, charge_temperature = charge_temperature)
+    produced = PerPeriodQoI(-MassRateQoI(case, wells = wells, flow = :production), case; kind = :discharge, kw...)
+    injected = PerPeriodQoI(MassRateQoI(case, wells = wells, flow = :injection), case; kind = :charge, kw...)
+    return MassRecoveryQoI(RatioQoI(produced, injected))
+end
+
+"""
+    RecoveryEfficiencyQoI(case;
+        wells = :all,
+        cumulative = false,
+        charge_temperature = :auto,
+        kwargs...
+    )
+
+Recovery efficiency of each storage cycle (see [`storage_cycles`](@ref)): heat
+discharged divided by heat charged (see [`ChargedHeatQoI`](@ref), the remaining
+keyword arguments go to [`ThermalPowerQoI`](@ref)). With `cumulative = true`,
+the ratio of the cumulative discharged and charged heat up to and including
+each cycle.
 
 A value above one usually means that the storage is not balanced, i.e. that
-more mass is produced than injected (see [`mass_recovery`](@ref)), or that the
-reservoir is warmer than the reference. A warning is given in that case.
+more mass is produced than injected (see [`MassRecoveryQoI`](@ref)), or that
+the reservoir is warmer than the reference. A warning is given in that case.
 """
-function recovery_efficiency(data::QoIData; cumulative = false, kwargs...)
-    cycles = storage_cycles(data; kwargs...)
-    charged = [c.charge.energy for c in cycles]
-    discharged = [-c.discharge.energy for c in cycles]
-    η = cumulative ? cumsum(discharged) ./ cumsum(charged) : discharged ./ charged
-    if any(η .> 1)
-        m = _mass_recovery(cycles, cumulative)
+struct RecoveryEfficiencyQoI{R, M} <: GeothermalQoI
+    ratio::R
+    mass_recovery::M
+end
+
+function RecoveryEfficiencyQoI(case::JutulCase;
+        wells = :all,
+        cumulative = false,
+        charge_temperature = :auto,
+        kwargs...
+    )
+    kw = (wells = wells, cycles = true, cumulative = cumulative, charge_temperature = charge_temperature)
+    discharged = DischargedHeatQoI(case; kw..., kwargs...)
+    charged = ChargedHeatQoI(case; kw..., kwargs...)
+    m = MassRecoveryQoI(case; wells = wells, cumulative = cumulative, charge_temperature = charge_temperature)
+    return RecoveryEfficiencyQoI(RatioQoI(discharged, charged), m)
+end
+
+function compute(q::RecoveryEfficiencyQoI, ctx::QoIContext)
+    η = compute(q.ratio, ctx)
+    if any(value.(η) .> 1)
+        m = compute(q.mass_recovery, ctx)
         @warn "Recovery efficiency above one ($(round.(value.(η), digits = 3))). Check that the storage is balanced: mass recovery is $(round.(value.(m), digits = 3))."
     end
     return η
 end
-
-"""
-    mass_recovery(case, result; cumulative = false, kwargs...)
-
-Mass recovery of each storage cycle (see [`storage_cycles`](@ref) and
-[`storage_periods`](@ref) for the keyword arguments): mass produced by the
-selected wells during the discharge period divided by the mass injected during
-the charge period. This is one for a balanced storage. With
-`cumulative = true`, the ratio of the cumulative masses up to and including each
-cycle.
-"""
-function mass_recovery(data::QoIData; cumulative = false, kwargs...)
-    return _mass_recovery(storage_cycles(data; kwargs...), cumulative)
-end
-
-function _mass_recovery(cycles, cumulative)
-    charged = [c.charge.injected_mass for c in cycles]
-    discharged = [c.discharge.produced_mass for c in cycles]
-    return cumulative ? cumsum(discharged) ./ cumsum(charged) : discharged ./ charged
-end
-
-@qoi_case_result_methods(
-    production_temperature, injection_temperature, thermal_power,
-    produced_energy, lifetime, thermal_breakthrough_time,
-    tracer_breakthrough_time, thermal_retardation, hydraulic_power,
-    parasitic_power, parasitic_loss_fraction, coefficient_of_performance,
-    levelized_cost_of_heat, levelized_cost_of_energy,
-    storage_periods, charged_heat, discharged_heat, storage_cycles,
-    recovery_efficiency, mass_recovery
-)

@@ -14,98 +14,127 @@ using Fimbul, Jutul, JutulDarcy, Test
 end
 
 @testset "Production QoIs" begin
-    year = si_unit(:year)
     case = geothermal_doublet(num_years = 10)
     res = simulate_reservoir(case, info_level = -1)
     @test qoi_well_names(case) == [:Injector, :Producer]
     @test qoi_well_names(case, :Producer) == [:Producer]
     @test_throws ErrorException qoi_well_names(case, :Nope)
-    @test qoi_report_times(res) ≈ cumsum(case.dt)
-    @test qoi_report_steps(res) ≈ case.dt
-    @test qoi_schedule_steps(case, res) == collect(eachindex(case.dt))
+    @test qoi_times(case, res) ≈ cumsum(case.dt)
+    @test qoi_step_lengths(case, res) ≈ case.dt
+    # Step quantities against the well results of JutulDarcy
     for w in (:Injector, :Producer)
-        q = well_timeseries(case, res, w, :mass_rate)
-        H = well_timeseries(case, res, w, :enthalpy)
-        T = well_timeseries(case, res, w, :temperature)
-        @test q ≈ res.wells[w][:mass_rate]
-        @test T ≈ res.wells[w][:temperature]
-        @test well_timeseries(case, res, w, :power) ≈ q .* H
-        # Enthalpy at the well temperature, evaluated as for injected fluid
-        @test well_enthalpy_at_temperature(case, res, w, T[end])[end] ≈ H[end] rtol = 1e-6
+        @test compute(MassRateQoI(case, wells = w), case, res) ≈ res.wells[w][:mass_rate]
+        @test compute(TemperatureQoI(case, wells = w, flow = :all), case, res) ≈ res.wells[w][:temperature]
+        @test compute(PressureQoI(case, wells = w), case, res) ≈ res.wells[w][:bhp]
     end
-    Tp = production_temperature(case, res)
-    Ti = injection_temperature(case, res)
+    Tp = compute(TemperatureQoI(case), case, res)
+    Ti = compute(TemperatureQoI(case, flow = :injection), case, res)
     @test Tp ≈ res.wells[:Producer][:temperature]
     @test Ti ≈ res.wells[:Injector][:temperature]
-    P = thermal_power(case, res)
-    q = -well_timeseries(case, res, :Producer, :mass_rate)
-    @test all(4000 .< P ./ (q .* (Tp .- Ti)) .< 4400)
+    @test compute(TimeSeriesQoI(TemperatureQoI(case)), case, res) == Tp
+    q_prod = compute(MassRateQoI(case, flow = :production), case, res)
+    @test q_prod ≈ res.wells[:Producer][:mass_rate]
+    P_qoi = ThermalPowerQoI(case)
+    P = compute(P_qoi, case, res)
+    @test all(4000 .< P ./ (-q_prod .* (Tp .- Ti)) .< 4400)
     # A common reference cancels for a balanced doublet
-    @test thermal_power(case, res, reference_temperature = nothing) ≈ P rtol = 1e-6
-    @test thermal_power(case, res, reference_temperature = 300.0) ≈ P rtol = 1e-6
-    # Power of subsets of wells adds up
-    P_w = [well_relative_power(case, res, w) for w in (:Injector, :Producer)]
-    @test -(P_w[1] .+ P_w[2]) ≈ P
+    @test compute(ThermalPowerQoI(case, reference_temperature = nothing), case, res) ≈ P rtol = 1e-6
+    @test compute(ThermalPowerQoI(case, reference_temperature = 300.0), case, res) ≈ P rtol = 1e-6
+    # Power of subsets of wells adds up, also as a linear combination
+    P_w = [compute(ThermalPowerQoI(case, wells = w), case, res) for w in (:Injector, :Producer)]
+    @test P_w[1] .+ P_w[2] ≈ P
+    P_sum = ThermalPowerQoI(case, wells = :Injector) + ThermalPowerQoI(case, wells = :Producer)
+    @test compute(P_sum, case, res) ≈ P
+    @test compute(2.0*P_qoi - P_qoi, case, res) ≈ P
     T0 = initial_reservoir_temperature(case)
-    T0_w = [well_initial_temperature(case, w) for w in (:Injector, :Producer)]
+    T0_w = [initial_reservoir_temperature(case, wells = w) for w in (:Injector, :Producer)]
     @test minimum(T0_w) - 1e-8 <= T0 <= maximum(T0_w) + 1e-8
-    p_ref = qoi_reference_pressure(case, res)
-    @test p_ref ≈ (well_top_pressure(case, res, :Injector) .+ well_top_pressure(case, res, :Producer)) ./ 2
-    @test produced_energy(case, res) ≈ integrate_timeseries(res, P)
+    # Reductions
+    dt = qoi_step_lengths(case, res)
+    E_qoi = TotalQoI(P_qoi)
+    E = compute(E_qoi, case, res)
+    @test E ≈ sum(P .* dt)
+    @test compute(CumulativeQoI(P_qoi), case, res) ≈ cumsum(P .* dt)
+    @test compute(AverageQoI(P_qoi), case, res) ≈ E/sum(dt)
+    E_year = compute(IntervalQoI(P_qoi), case, res)
+    @test length(E_year) == 10
+    @test sum(E_year) ≈ E
+    @test compute(IntervalQoI(P_qoi, average = true), case, res)[1] ≈ E_year[1]/si_unit(:year) rtol = 1e-6
     T_min = convert_to_si(50.0, :Celsius)
-    P_useful = thermal_power(case, res, minimum_temperature = T_min)
+    P_useful = compute(ThermalPowerQoI(case, minimum_temperature = T_min), case, res)
     @test all(0 .< P_useful .< P)
-    @test lifetime(case, res, temperature_drop = 100.0) == Inf
-    @test_throws ErrorException lifetime(case, res)
-    P_hyd = hydraulic_power(case, res)
+    @test compute(LifetimeQoI(case, temperature_drop = 100.0), case, res) == Inf
+    @test_throws ErrorException LifetimeQoI(case)
+    @test compute(CrossingQoI(TemperatureQoI(case), 0.0), case, res) == Inf
+    # Hydraulic and parasitic power
+    P_hyd = compute(HydraulicPowerQoI(case), case, res)
     @test P_hyd[end] > 0
-    @test all(hydraulic_power(case, res, net = false) .>= P_hyd .- 1e-8)
-    P_par = parasitic_power(case, res, pump_efficiency = 0.5)
+    @test all(compute(HydraulicPowerQoI(case, net = false), case, res) .>= P_hyd .- 1e-8)
+    P_par = compute(ParasiticPowerQoI(case, pump_efficiency = 0.5), case, res)
     @test P_par ≈ 2 .* max.(P_hyd, 0.0)
-    f = parasitic_loss_fraction(case, res, pump_efficiency = 0.5)
-    @test f ≈ integrate_timeseries(res, P_par)/produced_energy(case, res)
+    f = compute(ParasiticLossFractionQoI(case, pump_efficiency = 0.5), case, res)
+    @test f ≈ sum(P_par .* dt)/E
     @test 0 < f < 1
-    @test coefficient_of_performance(case, res, pump_efficiency = 0.5) ≈ 1/f
-    @test parasitic_loss_fraction(case, res, pump_efficiency = 0.5, conversion_efficiency = 0.1) ≈ 10f
-    @test length(parasitic_loss_fraction(case, res, timeseries = true)) == length(res.time)
-    E = produced_energy(case, res)
-    @test levelized_cost_of_heat(case, res, capex = 1e6, discount_rate = 0.0) ≈ 1e6/E
-    lcoh = levelized_cost_of_heat(case, res, capex = 1e6, discount_rate = 0.05)
+    @test compute(CoefficientOfPerformanceQoI(case, pump_efficiency = 0.5), case, res) ≈ 1/f
+    @test compute(ParasiticLossFractionQoI(case, pump_efficiency = 0.5, conversion_efficiency = 0.1), case, res) ≈ 10f
+    @test length(compute(ParasiticLossFractionQoI(case, timeseries = true), case, res)) == length(res.time)
+    # Levelized cost
+    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.0), case, res) ≈ 1e6/E
+    lcoh = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05), case, res)
     @test lcoh > 1e6/E
-    @test levelized_cost_of_heat(case, res, capex = 1e6, discount_rate = 0.05, energy_unit = :MWh) ≈ 3.6e9*lcoh
+    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, energy_unit = :MWh), case, res) ≈ 3.6e9*lcoh
+    t = qoi_times(case, res)
+    d = 1.05 .^ (-t ./ si_unit(:year))
+    lcoh_opex = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, opex_rate = 1e-3,
+        electricity_price = 1e-8, pump_efficiency = 0.5), case, res)
+    @test lcoh_opex ≈ (1e6 + sum((1e-3 .+ 1e-8 .* P_par) .* dt .* d))/sum(P .* dt .* d)
+    lcoe = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, conversion_efficiency = 0.1), case, res)
+    @test lcoe ≈ 1e6/sum((0.1 .* P .- max.(P_hyd, 0.0)) .* dt .* d)
     # QoIs as Jutul objectives give the same values
-    data = QoIData(case, res)
-    @test produced_energy(data) ≈ E
-    for (f, kw) in [
-            (produced_energy, NamedTuple()),
-            (levelized_cost_of_heat, (capex = 1e6, discount_rate = 0.05, electricity_price = 1e-8)),
-            (parasitic_loss_fraction, (pump_efficiency = 0.7,)),
+    @test is_sum_qoi(E_qoi)
+    @test is_sum_qoi(2.0*E_qoi)
+    @test is_sum_qoi(AverageQoI(P_qoi))
+    @test !is_sum_qoi(E_qoi + 1.0)
+    lcoh_qoi = LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, electricity_price = 1e-8)
+    @test !is_sum_qoi(lcoh_qoi)
+    @test Jutul.adjoint_wrap_objective(E_qoi, case.model) isa Jutul.WrappedSumObjective
+    @test Jutul.adjoint_wrap_objective(lcoh_qoi, case.model) isa Jutul.WrappedGlobalObjective
+    for qoi in [
+            E_qoi,
+            AverageQoI(P_qoi),
+            TotalQoI(DiscountedQoI(P_qoi, 0.05)),
+            2.0*E_qoi,
+            E_qoi + 1.0,
+            lcoh_qoi,
+            ParasiticLossFractionQoI(case, pump_efficiency = 0.7),
         ]
-        obj = QoIObjective(f, case; kw...)
-        @test Jutul.evaluate_objective(obj, case, res.result) ≈ f(case, res; kw...) rtol = 1e-10
+        @test Jutul.evaluate_objective(qoi, case, res.result) ≈ compute(qoi, case, res) rtol = 1e-10
     end
-    @test Jutul.evaluate_objective(QoIObjective(produced_energy, case, scale = 2.0), case, res.result) ≈ 2E
-    obj = QoIObjective(levelized_cost_of_heat, case, res, capex = 1e6, discount_rate = 0.05)
-    @test Jutul.evaluate_objective(obj, case, res.result) ≈ 1.0
+    @test Jutul.evaluate_objective(normalized(lcoh_qoi, case, res), case, res.result) ≈ 1.0
+    @test_throws ErrorException Jutul.evaluate_objective(TimeSeriesQoI(P_qoi), case, res.result)
 end
 
 @testset "Storage QoIs" begin
     case = btes(num_wells = 6, num_sectors = 2, num_years = 2)
     res = simulate_reservoir(case, info_level = -1)
-    periods = storage_periods(case, res)
+    periods = storage_periods(case)
     kinds = [p.kind for p in periods]
     @test kinds == repeat([:charge, :rest, :discharge, :rest], 2)
-    @test vcat([collect(p.steps) for p in periods]...) == collect(eachindex(res.time))
-    P = combined_well_timeseries(case, res, :power, reference_temperature = :initial)
-    @test sum(p.energy for p in periods) ≈ integrate_timeseries(res, P)
-    ch = charged_heat(case, res)
-    dis = discharged_heat(case, res)
-    η = recovery_efficiency(case, res)
+    @test vcat([collect(p.steps) for p in periods]...) == collect(eachindex(case.dt))
+    @test length(storage_cycles(case)) == 2
+    P_qoi = ThermalPowerQoI(case)
+    E_net = compute(TotalQoI(P_qoi), case, res)
+    E_rest = compute(PerPeriodQoI(P_qoi, case, kind = :rest), case, res)
+    ch = compute(ChargedHeatQoI(case), case, res)
+    dis = compute(DischargedHeatQoI(case), case, res)
+    @test sum(dis) - sum(ch) + sum(E_rest) ≈ E_net
+    η = compute(RecoveryEfficiencyQoI(case), case, res)
     @test length(ch) == length(dis) == length(η) == 2
     @test all(ch .> 0) && all(dis .> 0)
     @test η ≈ dis ./ ch
     @test all(0 .< η .< 1)
-    @test recovery_efficiency(case, res, cumulative = true)[end] ≈ sum(dis)/sum(ch)
+    @test compute(RecoveryEfficiencyQoI(case, cumulative = true), case, res)[end] ≈ sum(dis)/sum(ch)
+    @test compute(ChargedHeatQoI(case, cumulative = true), case, res) ≈ cumsum(ch)
     # Equal rates, but charge and discharge periods differ slightly in length
-    @test all(0.9 .< mass_recovery(case, res) .< 1.1)
+    @test all(0.9 .< compute(MassRecoveryQoI(case), case, res) .< 1.1)
 end
