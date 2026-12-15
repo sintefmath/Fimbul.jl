@@ -1,4 +1,5 @@
 using Fimbul, Jutul, JutulDarcy, Test
+using Fimbul.QoIs
 
 @testset "QoI utilities" begin
     @testset "first_crossing_time" begin

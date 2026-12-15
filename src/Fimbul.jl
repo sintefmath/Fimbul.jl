@@ -34,16 +34,6 @@ export ftes
 export coaxial_bhe
 export magmatic_intrusion
 export egg_geothermal, egg_geothermal_doublet, egg_ates
-# Quantities of interest
-export GeothermalQoI, StepQoI, compute, step_value, is_sum_qoi, normalized
-export qoi_times, qoi_step_lengths, qoi_well_names, initial_reservoir_temperature, first_crossing_time
-export MassRateQoI, TemperatureQoI, EnthalpyQoI, PressureQoI, TracerQoI
-export ThermalPowerQoI, HydraulicPowerQoI, ParasiticPowerQoI, DiscountedQoI, LinearStepQoI
-export TimeSeriesQoI, CumulativeQoI, TotalQoI, AverageQoI, IntervalQoI, RatioQoI, ScaledQoI, CrossingQoI
-export LifetimeQoI, ThermalBreakthroughQoI, TracerBreakthroughQoI, ThermalRetardationQoI
-export ParasiticLossFractionQoI, CoefficientOfPerformanceQoI, LevelizedCostQoI
-export storage_periods, storage_cycles, PerPeriodQoI
-export ChargedHeatQoI, DischargedHeatQoI, RecoveryEfficiencyQoI, MassRecoveryQoI
 # Other utilities
 export thermal_radius_aquifer
 # Two-phase geothermal
@@ -78,13 +68,8 @@ include("wells/rest_control.jl")
 include("cases/cases.jl")
 # Optimization
 include("optimization/objectives.jl")
-# Quantities of interest
-include("qoi/types.jl")
-include("qoi/utils.jl")
-include("qoi/quantities.jl")
-include("qoi/reductions.jl")
-include("qoi/storage.jl")
-include("qoi/economics.jl")
+# Quantities of interest (submodule Fimbul.QoIs)
+include("qoi/QoIs.jl")
 # Other utilities
 include("utils.jl")
 # Externals
