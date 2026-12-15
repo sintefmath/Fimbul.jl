@@ -83,7 +83,7 @@ end
     @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.0), case, res) ≈ 1e6/E
     lcoh = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05), case, res)
     @test lcoh > 1e6/E
-    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, energy_unit = :MWh), case, res) ≈ 3.6e9*lcoh
+    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, energy_unit = si_unit("megawatt*hour")), case, res) ≈ 3.6e9*lcoh
     t = qoi_times(case, res)
     d = 1.05 .^ (-t ./ si_unit(:year))
     lcoh_opex = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, opex_rate = 1e-3,

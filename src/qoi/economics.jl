@@ -9,7 +9,7 @@
         electricity_price = 0.0,
         pump_efficiency = 1.0,
         conversion_efficiency = nothing,
-        energy_unit = :J,
+        energy_unit = si_unit(:joule),
         wells = :all,
         hydraulic = NamedTuple(),
         kwargs...
@@ -32,10 +32,11 @@ minus the pumping power, and `electricity_price` is not used.
   0.05. Values at the end time `t` of each step are discounted by
   `(1 + discount_rate)^(-t/discount_unit)`, see [`DiscountedQoI`](@ref).
 - `opex_rate`: Operational cost per time [currency/s].
-- `energy_unit`: `:J`, `:kWh`, `:MWh`, `:GWh` or a value [J].
+- `energy_unit`: Energy unit of the cost [J], e.g.
+  `si_unit("megawatt*hour")`.
 - `hydraulic`: Keyword arguments for [`HydraulicPowerQoI`](@ref).
 
-As an objective, the value is far from order one for `energy_unit = :J`; use
+As an objective, the value is far from order one for `energy_unit = si_unit(:joule)`; use
 [`normalized`](@ref) for accurate gradients.
 """
 struct LevelizedCostQoI{C, E} <: GeothermalQoI
@@ -53,12 +54,12 @@ function LevelizedCostQoI(case::JutulCase;
         electricity_price = 0.0,
         pump_efficiency = 1.0,
         conversion_efficiency = nothing,
-        energy_unit = :J,
+        energy_unit = si_unit(:joule),
         wells = :all,
         hydraulic = NamedTuple(),
         kwargs...
     )
-    E = energy_unit_value(energy_unit)
+    E = Float64(energy_unit)
     disc(q) = TotalQoI(DiscountedQoI(q, discount_rate, discount_unit = discount_unit))
     heat = ThermalPowerQoI(case; wells = wells, kwargs...)
     pump() = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)

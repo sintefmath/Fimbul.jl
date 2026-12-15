@@ -166,14 +166,3 @@ function perforation_weights_and_temperature(case::JutulCase, well)
     T = value.(case.state0[:Reservoir][:Temperature][cells])
     return (WI, T)
 end
-
-const QOI_ENERGY_UNITS = Dict(:J => 1.0, :kWh => 3.6e6, :MWh => 3.6e9, :GWh => 3.6e12)
-
-function energy_unit_value(u)
-    if u isa Symbol
-        haskey(QOI_ENERGY_UNITS, u) || error(
-            "Unknown energy unit $u. Use $(join(keys(QOI_ENERGY_UNITS), ", ")) or a value [J].")
-        return QOI_ENERGY_UNITS[u]
-    end
-    return Float64(u)
-end
