@@ -43,7 +43,7 @@ function storage_periods(case::JutulCase; charge_temperature = :auto)
         T = -Inf
         injecting = false
         for w in wells
-            ctrl = _well_control(model, f, w)
+            ctrl = well_control(model, f, w)
             ctrl isa InjectorControl || continue
             injecting = true
             Tw = ctrl.temperature
@@ -84,10 +84,10 @@ period that follows it. A charge period without a following discharge period
 is not included.
 """
 function storage_cycles(case::JutulCase; kwargs...)
-    return _cycles(storage_periods(case; kwargs...))
+    return pair_cycles(storage_periods(case; kwargs...))
 end
 
-function _cycles(periods)
+function pair_cycles(periods)
     cycles = NamedTuple{(:charge, :discharge), Tuple{Int, Int}}[]
     charge = 0
     for (i, p) in enumerate(periods)
@@ -132,7 +132,7 @@ function PerPeriodQoI(q::StepQoI, case::JutulCase;
     periods = storage_periods(case, charge_temperature = charge_temperature)
     if cycles
         kind == :rest && error("Rest periods are not part of cycles.")
-        selected = [c[kind] for c in _cycles(periods)]
+        selected = [c[kind] for c in pair_cycles(periods)]
     else
         selected = findall(p -> p.kind == kind, periods)
     end
@@ -145,9 +145,9 @@ end
 
 function compute(q::PerPeriodQoI, ctx::QoIContext)
     v = compute(q.qoi, ctx)
-    dt = _context_dt(ctx)
-    period = q.period_of_step[_context_steps(ctx)]
-    out = _promote([sum(v[period .== k] .* dt[period .== k]) for k in 1:q.n])
+    dt = context_step_lengths(ctx)
+    period = q.period_of_step[context_report_steps(ctx)]
+    out = promote_eltype([sum(v[period .== k] .* dt[period .== k]) for k in 1:q.n])
     return q.cumulative ? cumsum(out) : out
 end
 

@@ -79,17 +79,17 @@ struct QoIContext{M, S, I, F}
 end
 
 function QoIContext(case::JutulCase, result)
-    states, dt, step = Jutul.expand_to_ministeps(_jutul_result(result))
+    states, dt, step = Jutul.expand_to_ministeps(jutul_result(result))
     dt = Float64.(dt)
     if case.forces isa AbstractVector
         forces = [case.forces[i] for i in step]
     else
         forces = fill(case.forces, length(states))
     end
-    return QoIContext(case.model, states, _step_infos(dt, step), forces)
+    return QoIContext(case.model, states, qoi_step_infos(dt, step), forces)
 end
 
-function _objective_context(model, states, step_infos, forces)
+function objective_context(model, states, step_infos, forces)
     n = length(states)
     length(step_infos) == n || error("Number of step infos ($(length(step_infos))) does not match number of states ($n).")
     dt = Float64[value(si[:dt]) for si in step_infos]
@@ -100,15 +100,15 @@ function _objective_context(model, states, step_infos, forces)
     else
         f = fill(forces, n)
     end
-    return QoIContext(model, states, _step_infos(dt, step), f)
+    return QoIContext(model, states, qoi_step_infos(dt, step), f)
 end
 
-_jutul_result(result::ReservoirSimResult) = result.result
-_jutul_result(result) = result
+jutul_result(result::ReservoirSimResult) = result.result
+jutul_result(result) = result
 
 # Step infos in Jutul's format, with the time at the end of each step. The
 # outputs cover the simulation from time zero.
-function _step_infos(dt, step)
+function qoi_step_infos(dt, step)
     t = cumsum(dt)
     total = isempty(t) ? 0.0 : t[end]
     nstep = isempty(step) ? 0 : maximum(step)
@@ -118,9 +118,9 @@ function _step_infos(dt, step)
         ) for i in eachindex(dt)]
 end
 
-_context_times(ctx::QoIContext) = Float64[si[:time] for si in ctx.step_infos]
-_context_dt(ctx::QoIContext) = Float64[si[:dt] for si in ctx.step_infos]
-_context_steps(ctx::QoIContext) = Int[si[:step] for si in ctx.step_infos]
+context_times(ctx::QoIContext) = Float64[si[:time] for si in ctx.step_infos]
+context_step_lengths(ctx::QoIContext) = Float64[si[:dt] for si in ctx.step_infos]
+context_report_steps(ctx::QoIContext) = Int[si[:step] for si in ctx.step_infos]
 
 """
     compute(q::GeothermalQoI, case, result)
@@ -133,7 +133,7 @@ compute(q::GeothermalQoI, case::JutulCase, result) = compute(q, QoIContext(case,
 # Time series of a step QoI
 function compute(q::StepQoI, ctx::QoIContext)
     v = map((state, si) -> step_value(q, ctx.model, state, si), ctx.states, ctx.step_infos)
-    return _promote(v)
+    return promote_eltype(v)
 end
 
 """
@@ -141,14 +141,14 @@ end
 
 Times [s] of the step values of the QoIs (end of each output step).
 """
-qoi_times(case::JutulCase, result) = _context_times(QoIContext(case, result))
+qoi_times(case::JutulCase, result) = context_times(QoIContext(case, result))
 
 """
     qoi_step_lengths(case, result)
 
 Lengths [s] of the output steps of the QoIs.
 """
-qoi_step_lengths(case::JutulCase, result) = _context_dt(QoIContext(case, result))
+qoi_step_lengths(case::JutulCase, result) = context_step_lengths(QoIContext(case, result))
 
 # Jutul objective interface
 
@@ -170,7 +170,7 @@ end
 
 # Global objective
 function (q::GeothermalQoI)(model, state0, states, step_infos, forces, input_data)
-    v = compute(q, _objective_context(model, states, step_infos, forces))
+    v = compute(q, objective_context(model, states, step_infos, forces))
     v isa Number || error("Only scalar QoIs can be used as objectives, $(nameof(typeof(q))) gives $(typeof(v)).")
     return v
 end
@@ -188,23 +188,23 @@ struct LinearStepQoI{T, W} <: StepQoI
     weights::W
 end
 
-_linear_terms(q::StepQoI) = ((q,), (1.0,))
-_linear_terms(q::LinearStepQoI) = (q.terms, q.weights)
+linear_terms(q::StepQoI) = ((q,), (1.0,))
+linear_terms(q::LinearStepQoI) = (q.terms, q.weights)
 
 function step_value(q::LinearStepQoI, model, state, step_info)
     return sum(w*step_value(t, model, state, step_info) for (t, w) in zip(q.terms, q.weights))
 end
 
 function Base.:*(a::Real, q::StepQoI)
-    t, w = _linear_terms(q)
+    t, w = linear_terms(q)
     return LinearStepQoI(t, map(x -> a*x, w))
 end
 Base.:*(q::StepQoI, a::Real) = a*q
 Base.:/(q::StepQoI, a::Real) = (1/a)*q
 Base.:-(q::StepQoI) = -1.0*q
 function Base.:+(a::StepQoI, b::StepQoI)
-    ta, wa = _linear_terms(a)
-    tb, wb = _linear_terms(b)
+    ta, wa = linear_terms(a)
+    tb, wb = linear_terms(b)
     return LinearStepQoI((ta..., tb...), (wa..., wb...))
 end
 Base.:-(a::StepQoI, b::StepQoI) = a + (-b)

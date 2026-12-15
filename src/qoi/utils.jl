@@ -9,7 +9,7 @@ Return the names of the selected wells as a `Vector{Symbol}`. `wells` can be
 names. Throws an error listing the available wells if a name is not found.
 """
 function qoi_well_names(case_or_model, wells = :all)
-    model = _qoi_model(case_or_model)
+    model = qoi_model(case_or_model)
     available = JutulDarcy.well_symbols(model)
     if wells === :all
         selected = collect(Symbol, available)
@@ -35,7 +35,7 @@ reference temperature of the QoIs.
 function initial_reservoir_temperature(case::JutulCase; wells = :all)
     num = den = 0.0
     for w in qoi_well_names(case, wells)
-        WI, T = _perforation_weights_and_temperature(case, w)
+        WI, T = perforation_weights_and_temperature(case, w)
         num += sum(WI .* T)
         den += sum(WI)
     end
@@ -69,7 +69,7 @@ function first_crossing_time(times, values, level;
         t, v = times, values
     else
         t = vcat(initial[1], times)
-        v = _promote(vcat(initial[2], values))
+        v = promote_eltype(vcat(initial[2], values))
     end
     s = direction == :below ? 1.0 : -1.0
     # Crossing when s*(v - level) <= 0
@@ -92,19 +92,19 @@ end
 
 # Internal helpers
 
-_qoi_model(case::JutulCase) = case.model
-_qoi_model(model::MultiModel) = model
+qoi_model(case::JutulCase) = case.model
+qoi_model(model::MultiModel) = model
 
 # Narrowest common element type, so that vectors with a mix of plain and AD
 # values work in arithmetic
-function _promote(v)
+function promote_eltype(v)
     isempty(v) && return Float64[]
     T = mapreduce(typeof, promote_type, v)
     return convert(Vector{T}, v)
 end
 
 # Where the facility values of a well are stored: (model key, position)
-function _facility_position(model, well)
+function facility_position(model, well)
     ctrl_grp = Symbol("$(well)_ctrl")
     if haskey(model.models, ctrl_grp)
         return (ctrl_grp, 1)
@@ -114,7 +114,7 @@ function _facility_position(model, well)
 end
 
 # Control of a well in the forces of a step
-function _well_control(model, forces, well)
+function well_control(model, forces, well)
     ctrl_grp = Symbol("$(well)_ctrl")
     key = haskey(model.models, ctrl_grp) ? ctrl_grp : :Facility
     f = forces[key]
@@ -126,21 +126,21 @@ end
 # State of a well model in the form JutulDarcy's enthalpy functions expect:
 # stored states are dictionaries without parameters, states in an adjoint
 # evaluation already contain the parameters
-function _well_storage(state::AbstractDict, prm)
+function well_storage(state::AbstractDict, prm)
     d = Dict{Symbol, Any}(state)
     ismissing(prm) || (d = merge(Dict{Symbol, Any}(prm), d))
     return Jutul.convert_to_immutable_storage(d)
 end
-_well_storage(state, prm) = state
+well_storage(state, prm) = state
 
-function _check_water_system(model)
+function check_water_system(model)
     sys = JutulDarcy.reservoir_model(model).system
     sys isa Union{JutulDarcy.SinglePhaseSystem, H2OSystem} || error(
         "Reference enthalpies are only supported for water systems (SinglePhaseSystem or H2OSystem), got $(typeof(sys)).")
     return nothing
 end
 
-function _resolve_reference_temperature(case, T)
+function resolve_reference_temperature(case, T)
     if T === :initial
         return initial_reservoir_temperature(case)
     elseif T isa Real
@@ -153,7 +153,7 @@ end
 # Well indices as used by the simulator (the well index in the data domain may
 # be NaN when computed during model setup) and initial temperature at the
 # perforations of a well. Plain values: the reference temperature is a constant.
-function _perforation_weights_and_temperature(case::JutulCase, well)
+function perforation_weights_and_temperature(case::JutulCase, well)
     model = case.model
     key = JutulDarcy.WellMerging.merged_well_key(model, well)
     WI_all = value.(vec(case.parameters[key][:WellIndices]))
@@ -169,7 +169,7 @@ end
 
 const QOI_ENERGY_UNITS = Dict(:J => 1.0, :kWh => 3.6e6, :MWh => 3.6e9, :GWh => 3.6e12)
 
-function _energy_unit(u)
+function energy_unit_value(u)
     if u isa Symbol
         haskey(QOI_ENERGY_UNITS, u) || error(
             "Unknown energy unit $u. Use $(join(keys(QOI_ENERGY_UNITS), ", ")) or a value [J].")

@@ -10,32 +10,32 @@ end
 
 function QoIWells(model, wells)
     names = qoi_well_names(model, wells)
-    facility = [_facility_position(model, w) for w in names]
+    facility = [facility_position(model, w) for w in names]
     top = [well_state_top_node(model, w) for w in names]
     return QoIWells(names, facility, top)
 end
 
-_mass_rate(state, pos) = state[pos[1]][:TotalSurfaceMassRate][pos[2]]
-_surface_enthalpy(state, pos) = state[pos[1]][:SurfaceEnthalpy][pos[2]]
-_top_value(state, top, name) = state[top[1]][name][top[2]]
+well_mass_rate(state, pos) = state[pos[1]][:TotalSurfaceMassRate][pos[2]]
+well_surface_enthalpy(state, pos) = state[pos[1]][:SurfaceEnthalpy][pos[2]]
+top_node_value(state, top, name) = state[top[1]][name][top[2]]
 
-function _check_flow(flow)
+function check_flow(flow)
     flow in (:all, :production, :injection) || error(
         "flow must be :all, :production or :injection, was $flow.")
     return flow
 end
 
-_is_active(q, flow) = flow == :all || (flow == :production ? q < 0 : q > 0)
+is_active_flow(q, flow) = flow == :all || (flow == :production ? q < 0 : q > 0)
 
 # Mean of a well value over the wells that are active (see `flow`), weighted
 # with the absolute mass rate. If all active wells have zero rate, the
 # unweighted mean. NaN if no well is active.
-function _rate_weighted_mean(wells::QoIWells, state, flow, f)
+function rate_weighted_mean(wells::QoIWells, state, flow, f)
     num = den = s = 0.0
     m = 0
     for i in eachindex(wells.names)
-        q = _mass_rate(state, wells.facility[i])
-        _is_active(q, flow) || continue
+        q = well_mass_rate(state, wells.facility[i])
+        is_active_flow(q, flow) || continue
         v = f(i)
         num += abs(q)*v
         den += abs(q)
@@ -60,14 +60,14 @@ struct MassRateQoI <: StepQoI
 end
 
 function MassRateQoI(case::JutulCase; wells = :all, flow = :all)
-    return MassRateQoI(QoIWells(case.model, wells), _check_flow(flow))
+    return MassRateQoI(QoIWells(case.model, wells), check_flow(flow))
 end
 
 function step_value(q::MassRateQoI, model, state, step_info)
     v = 0.0
     for pos in q.wells.facility
-        r = _mass_rate(state, pos)
-        v += ifelse(_is_active(r, q.flow), r, zero(r))
+        r = well_mass_rate(state, pos)
+        v += ifelse(is_active_flow(r, q.flow), r, zero(r))
     end
     return v
 end
@@ -87,12 +87,12 @@ struct TemperatureQoI <: StepQoI
 end
 
 function TemperatureQoI(case::JutulCase; wells = :all, flow = :production)
-    return TemperatureQoI(QoIWells(case.model, wells), _check_flow(flow))
+    return TemperatureQoI(QoIWells(case.model, wells), check_flow(flow))
 end
 
 function step_value(q::TemperatureQoI, model, state, step_info)
     w = q.wells
-    return _rate_weighted_mean(w, state, q.flow, i -> _top_value(state, w.top[i], :Temperature))
+    return rate_weighted_mean(w, state, q.flow, i -> top_node_value(state, w.top[i], :Temperature))
 end
 
 """
@@ -108,12 +108,12 @@ struct EnthalpyQoI <: StepQoI
 end
 
 function EnthalpyQoI(case::JutulCase; wells = :all, flow = :production)
-    return EnthalpyQoI(QoIWells(case.model, wells), _check_flow(flow))
+    return EnthalpyQoI(QoIWells(case.model, wells), check_flow(flow))
 end
 
 function step_value(q::EnthalpyQoI, model, state, step_info)
     w = q.wells
-    return _rate_weighted_mean(w, state, q.flow, i -> _surface_enthalpy(state, w.facility[i]))
+    return rate_weighted_mean(w, state, q.flow, i -> well_surface_enthalpy(state, w.facility[i]))
 end
 
 """
@@ -130,7 +130,7 @@ PressureQoI(case::JutulCase; wells = :all) = PressureQoI(QoIWells(case.model, we
 
 function step_value(q::PressureQoI, model, state, step_info)
     top = q.wells.top
-    return sum(_top_value(state, t, :Pressure) for t in top)/length(top)
+    return sum(top_node_value(state, t, :Pressure) for t in top)/length(top)
 end
 
 """
@@ -152,12 +152,12 @@ function TracerQoI(case::JutulCase; wells = :all, flow = :production, tracer = 1
         haskey(Jutul.get_variables(case.model.models[key]), :TracerConcentrations) || error(
             "No tracer concentrations found for well $name. Set up the model with tracers.")
     end
-    return TracerQoI(w, _check_flow(flow), tracer)
+    return TracerQoI(w, check_flow(flow), tracer)
 end
 
 function step_value(q::TracerQoI, model, state, step_info)
     w = q.wells
-    return _rate_weighted_mean(w, state, q.flow,
+    return rate_weighted_mean(w, state, q.flow,
         i -> state[w.top[i][1]][:TracerConcentrations][q.tracer, w.top[i][2]])
 end
 
@@ -222,17 +222,17 @@ function ThermalPowerQoI(case::JutulCase;
     elseif isnothing(reference_temperature)
         T_ref = nothing
     else
-        T_ref = _resolve_reference_temperature(case, reference_temperature)
+        T_ref = resolve_reference_temperature(case, reference_temperature)
     end
-    isnothing(T_ref) || _check_water_system(model)
+    isnothing(T_ref) || check_water_system(model)
     prm = Dict(key => case.parameters[key] for (key, _) in w.top)
     return ThermalPowerQoI(w, all_top, T_ref, p_ref, useful_only, prm)
 end
 
-function _reference_enthalpy(q::ThermalPowerQoI, model, state, i, p_mean)
+function reference_enthalpy(q::ThermalPowerQoI, model, state, i, p_mean)
     key, node = q.wells.top[i]
     wmodel = model.models[key]
-    st = _well_storage(state[key], q.parameters[key])
+    st = well_storage(state[key], q.parameters[key])
     if q.reference_pressure === :mean
         p = p_mean
     elseif q.reference_pressure === :well
@@ -249,14 +249,14 @@ end
 function step_value(q::ThermalPowerQoI, model, state, step_info)
     w = q.wells
     if q.reference_pressure === :mean
-        p_mean = sum(_top_value(state, t, :Pressure) for t in q.all_top)/length(q.all_top)
+        p_mean = sum(top_node_value(state, t, :Pressure) for t in q.all_top)/length(q.all_top)
     else
         p_mean = 0.0
     end
     v = 0.0
     for i in eachindex(w.names)
-        r = _mass_rate(state, w.facility[i])
-        H = _surface_enthalpy(state, w.facility[i])
+        r = well_mass_rate(state, w.facility[i])
+        H = well_surface_enthalpy(state, w.facility[i])
         if isnothing(q.reference_temperature)
             v -= r*H
             continue
@@ -264,7 +264,7 @@ function step_value(q::ThermalPowerQoI, model, state, step_info)
         if q.useful_only && !(r < 0)
             continue
         end
-        P = -r*(H - _reference_enthalpy(q, model, state, i, p_mean))
+        P = -r*(H - reference_enthalpy(q, model, state, i, p_mean))
         v += q.useful_only ? max(P, zero(P)) : P
     end
     return v
@@ -325,7 +325,7 @@ function HydraulicPowerQoI(case::JutulCase;
     return HydraulicPowerQoI(w, depth, sat, Float64(surface_pressure), Float64(surface_depth), net)
 end
 
-function _top_density(state, top, saturation_weighted)
+function top_node_density(state, top, saturation_weighted)
     key, node = top
     ρ = state[key][:PhaseMassDensities]
     if saturation_weighted
@@ -340,9 +340,9 @@ function step_value(q::HydraulicPowerQoI, model, state, step_info)
     w = q.wells
     v = 0.0
     for i in eachindex(w.names)
-        r = _mass_rate(state, w.facility[i])
-        p = _top_value(state, w.top[i], :Pressure)
-        ρ = _top_density(state, w.top[i], q.saturation_weighted[i])
+        r = well_mass_rate(state, w.facility[i])
+        p = top_node_value(state, w.top[i], :Pressure)
+        ρ = top_node_density(state, w.top[i], q.saturation_weighted[i])
         p_wellhead = p - ρ*g*(q.depth[i] - q.surface_depth)
         P = r/ρ*(p_wellhead - q.surface_pressure)
         v += q.net ? P : max(P, zero(P))

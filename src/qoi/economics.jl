@@ -58,7 +58,7 @@ function LevelizedCostQoI(case::JutulCase;
         hydraulic = NamedTuple(),
         kwargs...
     )
-    E = _energy_unit(energy_unit)
+    E = energy_unit_value(energy_unit)
     disc(q) = TotalQoI(DiscountedQoI(q, discount_rate, discount_unit = discount_unit))
     heat = ThermalPowerQoI(case; wells = wells, kwargs...)
     pump() = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)
@@ -79,8 +79,8 @@ end
 
 function compute(q::LevelizedCostQoI, ctx::QoIContext)
     c = q.cost
-    t = _context_times(ctx)
-    dt = _context_dt(ctx)
+    t = context_times(ctx)
+    dt = context_step_lengths(ctx)
     d = (1.0 + c.rate) .^ (-t ./ c.unit)
     cost = q.capex + c.opex*sum(dt .* d)
     isnothing(c.cost) || (cost = cost + compute(c.cost, ctx))
