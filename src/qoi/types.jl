@@ -31,8 +31,10 @@
 # - Step values are given at the end of each output step (each report step, or
 #   each ministep if substates are output). Integrals over time use the step
 #   lengths.
-# - Rates follow the JutulDarcy sign convention: positive for injection,
-#   negative for production. Thermal power is positive for extraction.
+# - Flows into the reservoir are positive, flows out of it negative: rates
+#   follow the JutulDarcy sign convention, and thermal power has the same
+#   sign as the rates. Quantities named for a direction (produced, charged,
+#   discharged heat) and pumping power are positive.
 # - Wells are selected with the `wells` keyword: `:all`, a single well name, or
 #   a collection of well names.
 

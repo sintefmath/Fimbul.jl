@@ -171,7 +171,7 @@ end
     ChargedHeatQoI(case; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
 
 Heat [J] put into the reservoir in each charge period: the time integral of
-minus the [`ThermalPowerQoI`](@ref) (which gets the remaining keyword
+the [`ThermalPowerQoI`](@ref) (which gets the remaining keyword
 arguments, e.g. `wells`). See [`PerPeriodQoI`](@ref) for the other keyword
 arguments. Use `sum` on the result for the total.
 
@@ -189,7 +189,7 @@ end
 inner_qoi(q::ChargedHeatQoI) = q.qoi
 
 function ChargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
-    P = -ThermalPowerQoI(case; kwargs...)
+    P = ThermalPowerQoI(case; kwargs...)
     return ChargedHeatQoI(PerPeriodQoI(P, case; kind = :charge, cycles = cycles,
         cumulative = cumulative, charge_temperature = charge_temperature))
 end
@@ -197,7 +197,8 @@ end
 """
     DischargedHeatQoI(case; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
 
-Heat [J] taken out of the reservoir in each discharge period (positive), see
+Heat [J] taken out of the reservoir in each discharge period (positive): the
+time integral of minus the [`ThermalPowerQoI`](@ref), see
 [`ChargedHeatQoI`](@ref).
 """
 struct DischargedHeatQoI{Q} <: DerivedQoI
@@ -207,7 +208,7 @@ end
 inner_qoi(q::DischargedHeatQoI) = q.qoi
 
 function DischargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
-    P = ThermalPowerQoI(case; kwargs...)
+    P = -ThermalPowerQoI(case; kwargs...)
     return DischargedHeatQoI(PerPeriodQoI(P, case; kind = :discharge, cycles = cycles,
         cumulative = cumulative, charge_temperature = charge_temperature))
 end

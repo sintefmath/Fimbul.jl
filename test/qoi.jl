@@ -37,7 +37,9 @@ end
     @test q_prod ≈ res.wells[:Producer][:mass_rate]
     P_qoi = ThermalPowerQoI(case)
     P = compute(P_qoi, case, res)
-    @test all(4000 .< P ./ (-q_prod .* (Tp .- Ti)) .< 4400)
+    # Heat is extracted, so the power has the sign of the production rate
+    @test all(P .< 0)
+    @test all(4000 .< P ./ (q_prod .* (Tp .- Ti)) .< 4400)
     # A common reference cancels for a balanced doublet
     @test compute(ThermalPowerQoI(case, reference_temperature = nothing), case, res) ≈ P rtol = 1e-6
     @test compute(ThermalPowerQoI(case, reference_temperature = 300.0), case, res) ≈ P rtol = 1e-6
@@ -63,7 +65,7 @@ end
     @test compute(IntervalQoI(P_qoi, average = true), case, res)[1] ≈ E_year[1]/si_unit(:year) rtol = 1e-6
     T_min = convert_to_si(50.0, :Celsius)
     P_useful = compute(ThermalPowerQoI(case, minimum_temperature = T_min), case, res)
-    @test all(0 .< P_useful .< P)
+    @test all(P .< P_useful .< 0)
     @test compute(LifetimeQoI(case, temperature_drop = 100.0), case, res) == Inf
     @test_throws ErrorException LifetimeQoI(case)
     @test compute(CrossingQoI(TemperatureQoI(case), 0.0), case, res) == Inf
@@ -74,23 +76,23 @@ end
     P_par = compute(ParasiticPowerQoI(case, pump_efficiency = 0.5), case, res)
     @test P_par ≈ 2 .* max.(P_hyd, 0.0)
     f = compute(ParasiticLossFractionQoI(case, pump_efficiency = 0.5), case, res)
-    @test f ≈ sum(P_par .* dt)/E
+    @test f ≈ sum(P_par .* dt)/(-E)
     @test 0 < f < 1
     @test compute(CoefficientOfPerformanceQoI(case, pump_efficiency = 0.5), case, res) ≈ 1/f
     @test compute(ParasiticLossFractionQoI(case, pump_efficiency = 0.5, conversion_efficiency = 0.1), case, res) ≈ 10f
     @test length(compute(ParasiticLossFractionQoI(case, timeseries = true), case, res)) == length(res.time)
     # Levelized cost
-    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.0), case, res) ≈ 1e6/E
+    @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.0), case, res) ≈ -1e6/E
     lcoh = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05), case, res)
-    @test lcoh > 1e6/E
+    @test lcoh > -1e6/E
     @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, energy_unit = si_unit("megawatt*hour")), case, res) ≈ 3.6e9*lcoh
     t = qoi_times(case, res)
     d = 1.05 .^ (-t ./ si_unit(:year))
     lcoh_opex = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, opex_rate = 1e-3,
         electricity_price = 1e-8, pump_efficiency = 0.5), case, res)
-    @test lcoh_opex ≈ (1e6 + sum((1e-3 .+ 1e-8 .* P_par) .* dt .* d))/sum(P .* dt .* d)
+    @test lcoh_opex ≈ (1e6 + sum((1e-3 .+ 1e-8 .* P_par) .* dt .* d))/sum(-P .* dt .* d)
     lcoe = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, conversion_efficiency = 0.1), case, res)
-    @test lcoe ≈ 1e6/sum((0.1 .* P .- max.(P_hyd, 0.0)) .* dt .* d)
+    @test lcoe ≈ 1e6/sum((-0.1 .* P .- max.(P_hyd, 0.0)) .* dt .* d)
     # QoIs as Jutul objectives give the same values
     @test is_sum_qoi(E_qoi)
     @test is_sum_qoi(2.0*E_qoi)
@@ -128,7 +130,7 @@ end
     E_rest = compute(PerPeriodQoI(P_qoi, case, kind = :rest), case, res)
     ch = compute(ChargedHeatQoI(case), case, res)
     dis = compute(DischargedHeatQoI(case), case, res)
-    @test sum(dis) - sum(ch) + sum(E_rest) ≈ E_net
+    @test sum(ch) - sum(dis) + sum(E_rest) ≈ E_net
     η = compute(RecoveryEfficiencyQoI(case), case, res)
     @test length(ch) == length(dis) == length(η) == 2
     @test all(ch .> 0) && all(dis .> 0)

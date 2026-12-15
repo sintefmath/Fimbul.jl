@@ -169,13 +169,15 @@ end
         minimum_temperature = nothing
     )
 
-Thermal power [W] extracted by the selected wells, positive for extraction.
+Thermal power [W] into the reservoir through the selected wells. The sign
+convention is that of the well rates: positive when heat is injected, negative
+when it is extracted. The heat produced is `-ThermalPowerQoI(case)`.
 
-By default, this is the net power relative to a common reference state: minus
-the sum over the selected wells of mass rate times the enthalpy above the
-enthalpy at the reference temperature and pressure. For wells that inject and
-produce the same mass, the reference cancels and the result is the produced
-minus the injected heat. Otherwise (e.g. fluid loss in an EGS, or an
+By default, this is the net power relative to a common reference state: the
+sum over the selected wells of mass rate times the enthalpy above the enthalpy
+at the reference temperature and pressure. For wells that inject and produce
+the same mass, the reference cancels and the result is the injected minus the
+produced heat. Otherwise (e.g. fluid loss in an EGS, or an
 unbalanced storage), the lost or gained fluid is counted relative to the
 reference. Using the same reference for all wells makes the power of different
 subsets of wells add up.
@@ -187,9 +189,10 @@ subsets of wells add up.
 - `reference_pressure`: `:mean` (mean top node pressure of all wells at each
   step), `:well` (the top node pressure of each well) or a value [Pa].
 - `minimum_temperature` [K]: only heat above this temperature counts as useful.
-  The power is the sum over producing wells of the absolute mass rate times the
-  enthalpy above the enthalpy at the minimum temperature, clipped at zero for
-  each well.
+  The power is the sum over producing wells of the mass rate times the
+  enthalpy above the enthalpy at the minimum temperature, where each well
+  counts only if it produces above the minimum temperature (so the power is
+  not positive).
 
 The enthalpies at the reference state are evaluated in the same way as
 JutulDarcy evaluates the enthalpy of injected fluid. Only water systems
@@ -258,14 +261,14 @@ function step_value(q::ThermalPowerQoI, model, state, step_info)
         r = well_mass_rate(state, w.facility[i])
         H = well_surface_enthalpy(state, w.facility[i])
         if isnothing(q.reference_temperature)
-            v -= r*H
+            v += r*H
             continue
         end
         if q.useful_only && !(r < 0)
             continue
         end
-        P = -r*(H - reference_enthalpy(q, model, state, i, p_mean))
-        v += q.useful_only ? max(P, zero(P)) : P
+        P = r*(H - reference_enthalpy(q, model, state, i, p_mean))
+        v += q.useful_only ? min(P, zero(P)) : P
     end
     return v
 end

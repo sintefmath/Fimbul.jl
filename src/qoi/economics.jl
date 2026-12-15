@@ -19,8 +19,8 @@ Levelized cost [currency/`energy_unit`]: discounted costs divided by discounted
 energy produced.
 
 Without `conversion_efficiency`, this is the levelized cost of heat (LCOH): the
-energy is the heat produced ([`ThermalPowerQoI`](@ref), which gets `wells` and
-the remaining keyword arguments), and pumping (see
+energy is the heat produced (minus the [`ThermalPowerQoI`](@ref), which gets
+`wells` and the remaining keyword arguments), and pumping (see
 [`ParasiticPowerQoI`](@ref)) costs `electricity_price` per `energy_unit`.
 
 With `conversion_efficiency` (heat to power), this is the levelized cost of
@@ -61,7 +61,7 @@ function LevelizedCostQoI(case::JutulCase;
     )
     E = Float64(energy_unit)
     disc(q) = TotalQoI(DiscountedQoI(q, discount_rate, discount_unit = discount_unit))
-    heat = ThermalPowerQoI(case; wells = wells, kwargs...)
+    heat = -ThermalPowerQoI(case; wells = wells, kwargs...)
     pump() = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)
     if isnothing(conversion_efficiency)
         energy = disc(heat)

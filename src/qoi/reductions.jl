@@ -343,8 +343,8 @@ end
     )
 
 Parasitic losses as a fraction of the gross output: pump electricity
-([`ParasiticPowerQoI`](@ref)) divided by the heat produced
-([`ThermalPowerQoI`](@ref), which gets `wells` and the remaining keyword
+([`ParasiticPowerQoI`](@ref)) divided by the heat produced (minus the
+[`ThermalPowerQoI`](@ref), which gets `wells` and the remaining keyword
 arguments), or by the gross electricity `conversion_efficiency` times the heat
 if a conversion efficiency is given. The ratio of the energies over the
 simulation, or the ratio of the powers at each step with `timeseries = true`.
@@ -365,7 +365,7 @@ function ParasiticLossFractionQoI(case::JutulCase;
         kwargs...
     )
     pump = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)
-    gross = ThermalPowerQoI(case; wells = wells, kwargs...)
+    gross = -ThermalPowerQoI(case; wells = wells, kwargs...)
     isnothing(conversion_efficiency) || (gross = conversion_efficiency*gross)
     if timeseries
         return ParasiticLossFractionQoI(RatioQoI(pump, gross))
