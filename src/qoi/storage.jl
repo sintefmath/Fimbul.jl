@@ -14,14 +14,17 @@ vector of named tuples with fields
 - `steps`: range of report steps in the period,
 - `start`, `stop`: start and end time of the period [s].
 
-A segment of report steps with the same forces is a rest period if no well has
-an `InjectorControl`. Otherwise, it is a charge period if the highest injection
-temperature of the wells (`InjectorControl` with a finite temperature) is above
-`charge_temperature` [K], and a discharge period if not. The default `:auto`
-uses the midpoint between the lowest and highest injection temperature of all
-segments, or the initial reservoir temperature (see
-[`initial_reservoir_temperature`](@ref)) if all segments inject at the same
-temperature.
+A segment of report steps with the same forces is a rest period if no well is
+operating: every well is disabled (`DisabledControl`, `ClosedLoopRestControl`
+or no control), or has a rate target with zero rate. Otherwise, it is a charge
+period if the highest injection temperature of the wells (`InjectorControl`
+with a finite temperature) is above `charge_temperature` [K], and a discharge
+period if not. A segment where the wells only produce, as in the discharge of
+a single-well store, or only reinject (temperature `NaN`), is therefore a
+discharge period. The default `:auto` uses the midpoint between the lowest and
+highest injection temperature of all segments, or the initial reservoir
+temperature (see [`initial_reservoir_temperature`](@ref)) if all segments
+inject at the same temperature.
 """
 function storage_periods(case::JutulCase; charge_temperature = :auto)
     model = case.model
@@ -37,23 +40,25 @@ function storage_periods(case::JutulCase; charge_temperature = :auto)
     end
     push!(bounds, nstep + 1)
     segments = [bounds[k]:(bounds[k+1] - 1) for k in 1:(length(bounds) - 1)]
-    # Highest injection temperature in each segment (nothing for rest)
+    # Highest finite injection temperature of the operating wells in each
+    # segment (-Inf if none injects at a given temperature, nothing for rest)
     T_inj = map(segments) do s
         f = forces[first(s)]
         T = -Inf
-        injecting = false
+        operating = false
         for w in wells
             ctrl = well_control(model, f, w)
+            is_operating_control(ctrl) || continue
+            operating = true
             ctrl isa InjectorControl || continue
-            injecting = true
             Tw = ctrl.temperature
             isfinite(Tw) && (T = max(T, Tw))
         end
-        injecting ? T : nothing
+        operating ? T : nothing
     end
-    operating = filter(!isnothing, T_inj)
+    injection_temperatures = filter(T -> !isnothing(T) && isfinite(T), T_inj)
     if charge_temperature === :auto
-        T_lo, T_hi = isempty(operating) ? (0.0, 0.0) : extrema(operating)
+        T_lo, T_hi = isempty(injection_temperatures) ? (0.0, 0.0) : extrema(injection_temperatures)
         T_c = T_hi > T_lo ? (T_lo + T_hi)/2 : initial_reservoir_temperature(case)
     elseif charge_temperature isa Real
         T_c = charge_temperature
@@ -74,6 +79,17 @@ function storage_periods(case::JutulCase; charge_temperature = :auto)
     end
     return periods
 end
+
+# Whether a well control makes the well exchange fluid with the surface
+is_operating_control(::Nothing) = false
+is_operating_control(::DisabledControl) = false
+is_operating_control(::ClosedLoopRestControl) = false
+function is_operating_control(ctrl::Union{InjectorControl, ProducerControl})
+    target = ctrl.target
+    target isa BottomHolePressureTarget && return true
+    return !(hasproperty(target, :value) && iszero(target.value))
+end
+is_operating_control(ctrl) = true
 
 """
     storage_cycles(case; charge_temperature = :auto)

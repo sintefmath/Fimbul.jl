@@ -139,3 +139,51 @@ end
     # Equal rates, but charge and discharge periods differ slightly in length
     @test all(0.9 .< compute(MassRecoveryQoI(case), case, res) .< 1.1)
 end
+
+@testset "Storage QoIs, single well" begin
+    # ATES with only the hot well operating: it injects hot water when
+    # charging and produces when discharging, so no well injects during
+    # discharge
+    case = ates(use_2d = true, utes_schedule_args = (num_years = 2,))
+    model = case.model
+    rate = 1.0e-3
+    T_charge = convert_to_si(95, :Celsius)
+    rho = reservoir_model(model).system.rho_ref[1]
+    bc = case.forces[1][:Reservoir].bc
+    ctrl_charge = Dict(:Hot => InjectorControl(TotalRateTarget(rate), [1.0],
+        density = rho, temperature = T_charge), :Cold => DisabledControl())
+    ctrl_discharge = Dict(:Hot => ProducerControl(TotalRateTarget(-rate)), :Cold => DisabledControl())
+    f_charge = setup_reservoir_forces(model; bc = bc, control = ctrl_charge)
+    f_discharge = setup_reservoir_forces(model; bc = bc, control = ctrl_discharge,
+        limits = Dict(:Hot => (bhp = 1.0e4,)))
+    f_rest = setup_reservoir_forces(model; bc = bc)
+    forces = map(case.forces) do f
+        ctrl = get(f[:Facility].control, :Hot, nothing)
+        ctrl isa InjectorControl && return f_charge
+        ctrl isa ProducerControl && return f_discharge
+        return f_rest
+    end
+    case = JutulCase(model, case.dt, forces; state0 = case.state0, input_data = case.input_data)
+    kinds = [p.kind for p in storage_periods(case)]
+    @test kinds == repeat([:charge, :rest, :discharge, :rest], 2)
+    @test length(storage_cycles(case)) == 2
+    # Zero-rate producers do not count as operating
+    f_zero = setup_reservoir_forces(model; bc = bc, control = Dict(
+        :Hot => ProducerControl(TotalRateTarget(0.0)), :Cold => DisabledControl()))
+    case_zero = JutulCase(model, case.dt, [f === f_discharge ? f_zero : f for f in forces];
+        state0 = case.state0)
+    @test [p.kind for p in storage_periods(case_zero)] == repeat([:charge, :rest], 2)
+    res = simulate_reservoir(case, info_level = -1)
+    η = compute(RecoveryEfficiencyQoI(case), case, res)
+    @test length(η) == 2
+    @test all(0 .< η .< 1)
+    # The producer is limited by bottom-hole pressure in this case, so check
+    # the mass recovery against the mass rates rather than against one
+    m = compute(TimeSeriesQoI(MassRateQoI(case)), case, res)
+    dt = qoi_step_lengths(case, res)
+    periods = storage_periods(case)
+    mass(k) = sum(m[periods[k].steps] .* dt[periods[k].steps])
+    expected = [-mass(c.discharge)/mass(c.charge) for c in storage_cycles(case)]
+    @test compute(MassRecoveryQoI(case), case, res) ≈ expected
+    @test all(0 .< expected .< 1)
+end

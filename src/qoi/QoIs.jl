@@ -7,7 +7,7 @@ with `using Fimbul.QoIs`.
 module QoIs
 
 using Jutul, JutulDarcy
-import ..Fimbul: well_state_top_node, H2OSystem
+import ..Fimbul: well_state_top_node, H2OSystem, ClosedLoopRestControl
 
 export GeothermalQoI, StepQoI, compute, step_value, is_sum_qoi, normalized
 export qoi_times, qoi_step_lengths, qoi_well_names, initial_reservoir_temperature, first_crossing_time
