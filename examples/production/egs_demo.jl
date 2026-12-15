@@ -12,6 +12,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul # Core reservoir simulation framework
+using Fimbul.QoIs # Quantities of interest
 using HYPRE # High-performance linear solvers
 using GLMakie # 3D visualization and plotting capabilities
 
@@ -372,14 +373,26 @@ plot_fracture_metrics_fig(fdata3, time3, dt3, num_years)
 # drop in increase in power output, whereas the added fracture area due to
 # angled fractures in Run 3 only provides a marginal improvement over the
 # uniform 200 m case.
-
+#
+# The total thermal power and the annual energy are computed at the wells with
+# `ThermalPowerQoI` from `Fimbul.QoIs`. It follows the sign convention of the
+# well rates, positive when heat goes into the reservoir, so the produced power
+# is minus the QoI. Since the wells inject and produce the same mass, this is
+# the heat carried out by the produced water minus that carried in by the
+# injected water. `IntervalQoI` integrates the produced power over each year.
 power = fracture_power(fdata, dt)
 power2 = fracture_power(fdata2, dt2)
 power3 = fracture_power(fdata3, dt3)
 
-total_power1 = sum(power, dims = 2)[:]
-total_power2 = sum(power2, dims = 2)[:]
-total_power3 = sum(power3, dims = 2)[:]
+runs = [
+    ("Uniform 100 m", case, results),
+    ("Uniform 200 m", case2, results2),
+    ("Random 200 m", case3, results3),
+]
+produced_power(c) = -ThermalPowerQoI(c)
+total_power1, total_power2, total_power3 = [
+    compute(produced_power(c), c, r) for (_, c, r) in runs
+]
 
 colors = Makie.wong_colors(3)
 
@@ -433,13 +446,9 @@ hidexdecorations!(ax_c2, grid = false);
 
 # ### Annual energy
 ax_c3 = make_cax("Annual energy production", "Energy (GWh)", 3)
-function annual_energy(pwr, t, dt_v)
-    ix = vcat(0, [findfirst(isapprox.(t, y; atol = 1.0e-2)) for y in 1:num_years]) .+ 1
-    return [sum(pwr[ix[k]:(ix[k + 1] - 1)] .* dt_v[ix[k]:(ix[k + 1] - 1)]) / GWh for k in 1:(length(ix) - 1)]
-end
-ann1 = annual_energy(total_power1, time, dt)
-ann2 = annual_energy(total_power2, time2, dt2)
-ann3 = annual_energy(total_power3, time3, dt3)
+ann1, ann2, ann3 = [
+    compute(IntervalQoI(produced_power(c)), c, r) ./ GWh for (_, c, r) in runs
+]
 years = 1:num_years
 args = (width = 0.25, strokecolor = :black, strokewidth = 1)
 barplot!(ax_c3, years .- 0.28, ann1; args..., color = colors[1], label = "Uniform 100 m")
@@ -448,3 +457,61 @@ barplot!(ax_c3, years .+ 0.28, ann3; args..., color = colors[3], label = "Random
 axislegend(ax_c3; position = :rt);
 
 fig
+
+# ## Parasitic load and lifetime
+# Circulating water through the fracture network requires pumping. The
+# parasitic load is the electricity consumed by the pumps relative to the
+# heat produced. `ParasiticLossFractionQoI` computes it from the hydraulic
+# power needed to lift the produced water to the surface and push the injected
+# water into the reservoir (`HydraulicPowerQoI`), divided by a pump efficiency
+# that we here set to 75%. The well with the largest overpressure helps the
+# others, as in a closed surface loop with a single circulation pump.
+#
+# The lifetime of the system is the time until the production temperature
+# falls below what is useful, here taken to be 50 °C. The production
+# temperature peaks shortly after start-up, when the hot water in the wellbore
+# reaches the surface, and then falls quickly as the fractures cool, so a
+# temperature drop measured from the peak would not be meaningful. If the
+# minimum temperature is not reached within the simulated period,
+# `LifetimeQoI` with `extrapolate = true` extrapolates the production
+# temperature linearly from the last step.
+pump_efficiency = 0.75
+T_min = convert_to_si(50.0, :Celsius)
+year = si_unit(:year)
+for (name, c, r) in runs
+    f = compute(ParasiticLossFractionQoI(c, pump_efficiency = pump_efficiency), c, r)
+    L = compute(LifetimeQoI(c, minimum_temperature = T_min, extrapolate = true), c, r)
+    println("$name: parasitic load $(round(100f, digits = 2))%, lifetime $(round(L / year, digits = 1)) years")
+end
+
+# We plot the parasitic load at each step (`timeseries = true`) and the
+# production temperature of the three runs.
+fig = Figure(size = (800, 700))
+ax_f = Axis(
+    fig[1, 1]; title = "Parasitic load", xlabel = "Time (years)",
+    ylabel = "Pump electricity / heat (%)", limits = lim_c, xticks = xtick_c
+)
+ax_T = Axis(
+    fig[2, 1]; title = "Production temperature", xlabel = "Time (years)",
+    ylabel = "T (°C)", limits = lim_c, xticks = xtick_c
+)
+for (k, (name, c, r)) in enumerate(runs)
+    t = qoi_times(c, r) ./ year
+    ts = findfirst(t .> 1 / 104) # skip initial transient
+    f_t = compute(ParasiticLossFractionQoI(c, pump_efficiency = pump_efficiency, timeseries = true), c, r)
+    T_p = convert_from_si.(compute(TemperatureQoI(c), c, r), :Celsius)
+    ls = k == 3 ? :dash : :solid
+    lines!(ax_f, t[ts:end], 100 .* f_t[ts:end]; color = colors[k], linewidth = 2, linestyle = ls, label = name)
+    lines!(ax_T, t[ts:end], T_p[ts:end]; color = colors[k], linewidth = 2, linestyle = ls, label = name)
+end
+hlines!(ax_T, convert_from_si(T_min, :Celsius); color = :gray, linestyle = :dot)
+axislegend(ax_f; position = :rt)
+hidexdecorations!(ax_f, grid = false)
+fig
+
+# With 100 m well spacing, the production temperature falls below 50 °C after
+# about 2 years, and the parasitic load is about 5%. Doubling the spacing gives
+# a lifetime of about 11 years (extrapolated beyond the 10 simulated years)
+# and reduces the parasitic load to about 3.5%, since the larger swept volume
+# keeps the produced water hotter. The random fracture angles make little
+# difference.

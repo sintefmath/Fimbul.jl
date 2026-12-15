@@ -6,6 +6,7 @@
 # series and parallel.
 using Jutul, JutulDarcy
 using Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using GLMakie
 
@@ -159,32 +160,19 @@ results = Dict(
 # after each report step. Below, we use the latter whenever we need the state
 # at a given report step.
 #
-# Charging and discharging steps are found from the injection temperature. The
-# sector wells are injected into at their supply part during charging, and at
-# their return part during discharging, since `reversed_discharge = true`. All
-# patterns share the same schedule.
+# The charge and discharge periods are found from the schedule with
+# `storage_cycles` from `Fimbul.QoIs`, which pairs each charge period with the
+# discharge period that follows it. A period is a charge period when the wells
+# inject hot water (here at 90°C), and a discharge period when they inject cold
+# water (here at 10°C); all patterns share the same schedule. Each period holds
+# the range of report steps it spans. The state after a step is the state at
+# its end, so the last step of each range gives the state at the end of the
+# period.
 T_ch = convert_to_si(90.0, :Celsius)
-T_dch = convert_to_si(10.0, :Celsius)
-function is_injecting(forces, T_inj)
-    return any(
-        c -> c isa InjectorControl && c.temperature == T_inj,
-        values(forces[:Facility].control)
-    )
-end
-schedule = cases[patterns[1]].forces
-is_charge = [is_injecting(f, T_ch) for f in schedule]
-is_discharge = [is_injecting(f, T_dch) for f in schedule];
-
-# Contiguous ranges of steps where `mask` holds, one per cycle. The state after
-# a step is the state at its end, so the last step of each range gives the
-# state at the end of the period.
-function step_ranges(mask)
-    starts = findall(i -> mask[i] && (i == 1 || !mask[i - 1]), eachindex(mask))
-    stops = findall(i -> mask[i] && (i == length(mask) || !mask[i + 1]), eachindex(mask))
-    return [a:b for (a, b) in zip(starts, stops)]
-end
-charge_ranges = step_ranges(is_charge)
-discharge_ranges = step_ranges(is_discharge);
+periods = storage_periods(cases[patterns[1]])
+cycles = storage_cycles(cases[patterns[1]])
+charge_ranges = [periods[c.charge].steps for c in cycles]
+discharge_ranges = [periods[c.discharge].steps for c in cycles];
 
 # ## Results for a single pattern
 # We first plot the temperature distribution in the reservoir and well
@@ -329,46 +317,30 @@ fig
 # ### Charged and discharged energy
 # Finally, we compare how much energy each pattern stores and recovers. With
 # only 40 wells, the differences between the patterns are small; they become
-# larger for fields with more wells. The net energy exchanged with the ground
-# over a ministep of length Δt is ``Δt \sum_w q_w h_w``, where ``q_w`` is the
-# surface mass rate of well part ``w`` (positive for injection) and ``h_w`` its
-# specific enthalpy at the surface. Summing over the charging steps of a cycle
-# gives the charged energy, and summing over the discharging steps gives the
-# discharged energy (with opposite sign). The ratio of the two is the recovery
-# factor of the cycle.
-#
-# The substates hold the ministeps of each report step but the last, whose
-# state is the report state itself.
-function exchanged_energy(result, steps)
-    E = 0.0
-    for step in steps
-        report_state = result.result.states[step]
-        ministep_states = [report_state[:substates]..., report_state]
-        dt = [m[:dt] for m in result.result.reports[step][:ministeps] if m[:success]]
-        @assert length(ministep_states) == length(dt)
-        for (state, Δt) in zip(ministep_states, dt)
-            f = state[:Facility]
-            E += Δt * sum(f[:TotalSurfaceMassRate] .* f[:SurfaceEnthalpy])
-        end
-    end
-    return E
-end
-
+# larger for fields with more wells. `ChargedHeatQoI` and `DischargedHeatQoI`
+# integrate the thermal power of all wells, ``\sum_w q_w h_w``, where ``q_w`` is
+# the surface mass rate of well part ``w`` (positive for injection) and ``h_w``
+# its specific enthalpy, over the charge and discharge periods of each cycle
+# (`cycles = true`). The ratio of the two is the recovery efficiency of the
+# cycle, given by `RecoveryEfficiencyQoI`. The QoIs use the states of all
+# ministeps, which we stored with `output_substates = true`.
 MWh = si_unit(:mega) * si_unit(:watt) * si_unit(:hour)
 E_charged = Dict(
-    p =>
-        [exchanged_energy(results[p], r) for r in charge_ranges] ./ MWh
+    p => compute(ChargedHeatQoI(cases[p], cycles = true), cases[p], results[p]) ./ MWh
         for p in patterns
 )
 E_discharged = Dict(
-    p =>
-        [-exchanged_energy(results[p], r) for r in discharge_ranges] ./ MWh
+    p => compute(DischargedHeatQoI(cases[p], cycles = true), cases[p], results[p]) ./ MWh
+        for p in patterns
+)
+efficiency = Dict(
+    p => compute(RecoveryEfficiencyQoI(cases[p]), cases[p], results[p])
         for p in patterns
 )
 
 # We plot the charged energy as light bars and the discharged energy as dark
 # bars on top, with the recovery factor of each cycle above.
-num_cycles = min(length(charge_ranges), length(discharge_ranges))
+num_cycles = length(cycles)
 num_patterns = length(patterns)
 width = 0.8 / num_patterns
 E_max = maximum(maximum.(values(E_charged)))
@@ -392,7 +364,7 @@ for (pno, p) in enumerate(patterns)
     )
     text!(
         ax, x, E_ch .+ 0.01 * E_max;
-        text = ["$(round(Int, 100 * r))%" for r in E_dch ./ E_ch],
+        text = ["$(round(Int, 100 * r))%" for r in efficiency[p]],
         align = (:center, :bottom), fontsize = 14
     )
 end
