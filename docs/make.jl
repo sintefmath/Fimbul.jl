@@ -445,6 +445,8 @@ function build_fimbul_docs(
             warnonly = get(ENV, "FIMBUL_DOCS_EXAMPLES_SKIP", "0") == "1",
             sitename = "Fimbul.jl",
             checkdocs = :exports,
+            # Fimbul.QoIs is not in the manual yet
+            checkdocs_ignored_modules = [Fimbul.QoIs],
             plugins = plugins,
             format = build_format,
             pages = build_pages,
