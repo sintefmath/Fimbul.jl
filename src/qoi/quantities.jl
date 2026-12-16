@@ -377,8 +377,11 @@ end
 """
     DiscountedQoI(q::StepQoI, discount_rate; discount_unit = si_unit(:year))
 
-Step QoI `q` discounted to time zero: the value at the end time `t` of each
-step is multiplied by `(1 + discount_rate)^(-t/discount_unit)`.
+Step QoI `q` discounted to time zero. The value of `q` holds over the whole
+step, as in implicit time stepping, so each step is multiplied by the mean of
+the discount factor `(1 + discount_rate)^(-s/discount_unit)` over the step
+(see `Fimbul.QoIs.step_discount`). Discounting at the end of each step instead
+would bias totals at first order in the step length.
 """
 struct DiscountedQoI{Q} <: StepQoI
     qoi::Q
@@ -390,7 +393,19 @@ function DiscountedQoI(q::StepQoI, discount_rate; discount_unit = si_unit(:year)
     return DiscountedQoI(q, Float64(discount_rate), Float64(discount_unit))
 end
 
+"""
+    step_discount(rate, unit, t, dt)
+
+Mean of the discount factor `(1 + rate)^(-s/unit)` over the step from `t - dt`
+to `t`: the exact discount of a value that is constant over the step.
+"""
+function step_discount(rate, unit, t, dt)
+    d_end = (1.0 + rate)^(-t/unit)
+    a = log1p(rate)*dt/unit
+    return iszero(a) ? d_end : d_end*expm1(a)/a
+end
+
 function step_value(q::DiscountedQoI, model, state, step_info)
-    d = (1.0 + q.discount_rate)^(-value(step_info[:time])/q.discount_unit)
+    d = step_discount(q.discount_rate, q.discount_unit, value(step_info[:time]), value(step_info[:dt]))
     return d*step_value(q.qoi, model, state, step_info)
 end

@@ -87,7 +87,10 @@ end
     @test lcoh > -1e6/E
     @test compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, energy_unit = si_unit("megawatt*hour")), case, res) ≈ 3.6e9*lcoh
     t = qoi_times(case, res)
-    d = 1.05 .^ (-t ./ si_unit(:year))
+    yr = si_unit(:year)
+    d = 1.05 .^ (-t ./ yr) .* (1.05 .^ (dt ./ yr) .- 1) ./ (log(1.05) .* dt ./ yr)
+    @test Fimbul.QoIs.step_discount(0.05, yr, 3yr, 2yr) ≈ (1.05^-1 - 1.05^-3)/(2log(1.05))
+    @test Fimbul.QoIs.step_discount(0.0, yr, 3yr, 2yr) == 1.0
     lcoh_opex = compute(LevelizedCostQoI(case, capex = 1e6, discount_rate = 0.05, opex_rate = 1e-3,
         electricity_price = 1e-8, pump_efficiency = 0.5), case, res)
     @test lcoh_opex ≈ (1e6 + sum((1e-3 .+ 1e-8 .* P_par) .* dt .* d))/sum(-P .* dt .* d)

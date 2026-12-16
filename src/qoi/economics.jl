@@ -29,8 +29,8 @@ minus the pumping power, and `electricity_price` is not used.
 
 - `capex`: Investment at the start of the simulation [currency].
 - `discount_rate`: Discount rate per `discount_unit` (default one year), e.g.
-  0.05. Values at the end time `t` of each step are discounted by
-  `(1 + discount_rate)^(-t/discount_unit)`, see [`DiscountedQoI`](@ref).
+  0.05. Values are discounted by `(1 + discount_rate)^(-t/discount_unit)`,
+  averaged over each step, see [`DiscountedQoI`](@ref).
 - `opex_rate`: Operational cost per time [currency/s].
 - `energy_unit`: Energy unit of the cost [J], e.g.
   `si_unit("megawatt*hour")`.
@@ -82,7 +82,7 @@ function compute(q::LevelizedCostQoI, ctx::QoIContext)
     c = q.cost
     t = context_times(ctx)
     dt = context_step_lengths(ctx)
-    d = (1.0 + c.rate) .^ (-t ./ c.unit)
+    d = step_discount.(c.rate, c.unit, t, dt)
     cost = q.capex + c.opex*sum(dt .* d)
     isnothing(c.cost) || (cost = cost + compute(c.cost, ctx))
     return q.energy_unit*cost/compute(q.energy, ctx)
