@@ -334,26 +334,25 @@ function set_dirichlet_bcs(
     end
 
     rmodel = reservoir_model(model)
-    mesh = physical_representation(rmodel.data_domain)
-    geo = tpfv_geometry(mesh)
+    domain = rmodel.data_domain
+    geo = tpfv_geometry(physical_representation(domain))
 
     rho = reservoir_model(model).system.rho_ref[1]
     dpdz = rho * gravity_constant
     dTdz = geothermal_gradient
 
-    z_bdr = geo.boundary_centroids[3, :]
+    z_bdr = domain[:boundary_centroids][3, :]
     z0 = minimum(z_bdr)
     p = z -> pressure_surface .+ dpdz .* (z .- z0)
     T = z -> temperature_surface .+ dTdz .* (z .- z0)
 
     # Set boundary conditions
-    cells_bdr = geo.boundary_neighbors
+    cells_bdr = domain[:boundary_neighbors]
     top = isapprox.(z_bdr, minimum(z_bdr))
     bottom = isapprox.(z_bdr, maximum(z_bdr))
     sides = .!top .&& .!bottom
 
-    cells_bc = Int64[]
-    z_bc = Float64[]
+    faces_bc = Int64[]
     for s in subset
         if s == :top
             ix = top
@@ -364,11 +363,22 @@ function set_dirichlet_bcs(
         else
             @error "Unknown boundary condition subset: $s"
         end
-        push!(cells_bc, cells_bdr[ix]...)
-        push!(z_bc, z_bdr[ix]...)
+        append!(faces_bc, findall(ix))
     end
-    z_hat = z_bc .- z0
-    bc = flow_boundary_condition(cells_bc, rmodel.data_domain, p(z_hat), T(z_hat))
+    # One condition per boundary face, with the half-face transmissibilities of
+    # that face. (Building them from the cell alone gives every face of a cell
+    # the transmissibility of a whole cell side, which is wrong for cells with
+    # several boundary faces, e.g. on coarsened meshes, or with non-square
+    # sides.)
+    trans_flow = compute_boundary_trans(domain, :permeability)
+    trans_thermal = compute_boundary_trans(domain, :rock_thermal_conductivity)
+    bc = map(faces_bc) do face
+        z_hat = z_bdr[face] - z0
+        FlowBoundaryCondition(cells_bdr[face], p(z_hat), T(z_hat);
+            trans_flow = trans_flow[face],
+            trans_thermal = trans_thermal[face],
+        )
+    end
 
     if output_state
         # Set initial conditions
