@@ -13,6 +13,7 @@
 # at the outer producers; during discharging the flow direction is reversed.
 
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using Random
 using GLMakie
@@ -138,16 +139,12 @@ plot_well_results(results.wells, field = :temperature)
 # We visualize the temperature distribution in the reservoir after the first and
 # last charing and discharging cycles
 
-# Extract timesteps after each charing and discharging cycle
+# The charge and discharge periods are found from the schedule with
+# `storage_periods` from `Fimbul.QoIs`. The last report step of each period
+# gives the state at its end.
 using Dates
-timestamps = case.input_data[:timestamps][2:end]
-
-steps = findall(
-    [
-        Dates.monthname(t) ∈ ["December", "April"] .&&
-            Dates.day(t) == 1 for t in timestamps
-    ]
-)
+periods = filter(p -> p.kind != :rest, storage_periods(case))
+steps = [last(p.steps) for p in periods]
 steps = steps[[1, 2, end - 1, end]] # Select first two and last two cycles for better visualization
 cells = .!(geo.cell_centroids[1, :] .< 0.0 .&& geo.cell_centroids[2, :] .< 0.0)
 colorrange = convert_from_si.((T_discharge, T_charge), :Celsius)
@@ -178,3 +175,36 @@ Colorbar(
 colgap!(fig.layout, 0)
 rowgap!(fig.layout, 0)
 fig
+
+# ### Recovery efficiency
+# Finally, we compute how much of the stored heat is recovered in each cycle.
+# `ChargedHeatQoI` and `DischargedHeatQoI` integrate the thermal power of all
+# wells over the charge and discharge periods of each cycle (`cycles = true`).
+# The power of each well is taken relative to the initial temperature of the
+# reservoir at the wells, so that injected and produced water that is not
+# balanced is counted relative to the same reference. The ratio of the two is
+# the recovery efficiency, given by `RecoveryEfficiencyQoI`.
+MWh = si_unit(:mega) * si_unit(:watt) * si_unit(:hour)
+E_charged = compute(ChargedHeatQoI(case, cycles = true), case, results) ./ MWh
+E_discharged = compute(DischargedHeatQoI(case, cycles = true), case, results) ./ MWh
+η = compute(RecoveryEfficiencyQoI(case), case, results)
+println("Recovery efficiency per cycle: ", round.(η, digits = 3))
+
+fig = Figure(size = (700, 450))
+ax = Axis(
+    fig[1, 1]; xlabel = "Cycle", ylabel = "Energy (MWh)", xticks = 1:length(η),
+    title = "Charged (light) and discharged (dark) heat per cycle"
+)
+color = Makie.wong_colors()[1]
+barplot!(ax, 1:length(η), E_charged; color = (color, 0.35), strokecolor = :black, strokewidth = 1)
+barplot!(ax, 1:length(η), E_discharged; color = color, strokecolor = :black, strokewidth = 1)
+text!(
+    ax, 1:length(η), E_charged .+ 0.01 * maximum(E_charged);
+    text = ["$(round(Int, 100 * r))%" for r in η], align = (:center, :bottom)
+)
+ylims!(ax, 0, 1.1 * maximum(E_charged))
+fig
+
+# Only about 30% of the stored heat is recovered in the first cycle, since much
+# of it goes into heating the rock around the fractures. As the rock warms up
+# over the cycles, the recovery improves to almost 60% in the third cycle.

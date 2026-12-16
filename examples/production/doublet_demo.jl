@@ -7,6 +7,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using GLMakie
 
@@ -65,6 +66,44 @@ plot_reservoir(
 # ### Plot well output
 # Next, we plot the well output to examine the production rates and temperatures.
 plot_well_results(results.wells)
+
+# ### Thermal breakthrough
+# The cold front from the injector eventually reaches the producer, and the
+# production temperature starts to fall. A common measure of when this happens
+# is the thermal breakthrough time: the time until the normalized production
+# temperature ``(T_0 - T_p)/(T_0 - T_i)`` reaches a given fraction, where
+# ``T_0`` is the initial production temperature, ``T_p`` the production
+# temperature and ``T_i`` the injection temperature. We compute it with
+# `ThermalBreakthroughQoI` from `Fimbul.QoIs`, for the first sign of cooling
+# (10%) and for the arrival of the thermal front (50%).
+year = si_unit(:year)
+breakthrough = Dict(
+    f => compute(ThermalBreakthroughQoI(case, fraction = f), case, results)
+        for f in (0.1, 0.5)
+)
+for f in (0.1, 0.5)
+    println("Thermal breakthrough ($(round(Int, 100f))%): $(round(breakthrough[f] / year, digits = 1)) years")
+end
+
+# We plot the production temperature together with the two breakthrough times.
+t_qoi = qoi_times(case, results) ./ year
+T_prod = convert_from_si.(compute(TemperatureQoI(case), case, results), :Celsius)
+fig = Figure(size = (800, 400))
+ax = Axis(fig[1, 1]; xlabel = "Time (years)", ylabel = "Production temperature (°C)")
+lines!(ax, t_qoi, T_prod; color = :black, linewidth = 3)
+for (f, ls) in ((0.1, :dash), (0.5, :solid))
+    isfinite(breakthrough[f]) || continue
+    vlines!(
+        ax, breakthrough[f] / year; color = :red, linestyle = ls,
+        label = "$(round(Int, 100f))% breakthrough"
+    )
+end
+axislegend(ax; position = :lb)
+fig
+
+# The first sign of cooling appears after about 45 years. The thermal front
+# itself does not reach the producer within the 200 simulated years, so the
+# 50% breakthrough time is `Inf`.
 
 # ### Well temperature evolution
 # For a more detailed analysis of the production temperature evolution, we plot

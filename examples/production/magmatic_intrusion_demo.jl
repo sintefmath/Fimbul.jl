@@ -14,6 +14,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using GLMakie
 
@@ -261,15 +262,18 @@ results_inj = run_case(case_inj);
 fig = Figure(size = (800, 450))
 ax = Axis(fig[1, 1]; xlabel = "Time (years)", ylabel = "Power output (MW)")
 colors = Makie.wong_colors()
-for (i, (res, label)) in enumerate(
+for (i, (c, res, label)) in enumerate(
         zip(
-            [results_noinj, results_inj], ["Production only", "With reinjection"]
+            [case_noinj, case_inj], [results_noinj, results_inj],
+            ["Production only", "With reinjection"]
         )
     )
-    t = res.time ./ year
-    q = -res.wells[:Producer][:mass_rate]
-    h = [state[:Producer][:Enthalpy][1] for state in res.result.states]
-    lines!(ax, t, q .* h ./ 1.0e6; color = colors[i], linewidth = 2, label = label)
+    ## Produced mass rate times specific enthalpy of the produced fluid, with
+    ## the enthalpy relative to the reference of the fluid model
+    ## (`reference_temperature = nothing`). The QoI follows the sign convention
+    ## of the well rates, so the produced power is minus the QoI.
+    P = -compute(ThermalPowerQoI(c, wells = :Producer, reference_temperature = nothing), c, res)
+    lines!(ax, qoi_times(c, res) ./ year, P ./ 1.0e6; color = colors[i], linewidth = 2, label = label)
 end
 axislegend(ax; position = :rt)
 fig

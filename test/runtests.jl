@@ -6,4 +6,5 @@ using Test
     include("validation.jl")
     include("cases.jl")
     include("layered_domain.jl")
+    include("qoi.jl")
 end

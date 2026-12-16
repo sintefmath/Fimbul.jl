@@ -10,6 +10,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul # Core reservoir simulation framework
+using Fimbul.QoIs # Quantities of interest
 using HYPRE # High-performance linear solvers
 using GLMakie # 3D visualization and plotting capabilities
 
@@ -166,6 +167,47 @@ fig
 # thermal response as the system extracts heat from the surrounding rock matrix.
 plot_well_results(results.wells)
 
+# ### Produced power and lifetime
+# The rock around the wells cools as heat is extracted, and the temperature of
+# the returned water slowly declines. We compute the produced thermal power
+# with `ThermalPowerQoI` from `Fimbul.QoIs`. It follows the sign convention of
+# the well rates, positive when heat goes into the reservoir, so the produced
+# power is minus the QoI. For a closed loop, this is the heat carried out by
+# the returned water minus that carried in by the supplied water.
+#
+# The lifetime is the time until the production temperature falls below what
+# is useful, here taken to be 40 °C, which we compute with `LifetimeQoI`. The
+# production temperature peaks right after start-up, when the hot water in the
+# wellbore reaches the surface, and then falls quickly to about 50 °C before it
+# declines slowly. A temperature drop measured from the peak would therefore
+# mostly measure the start-up transient.
+year = si_unit(:year)
+MW = si_unit(:mega) * si_unit(:watt)
+T_min = convert_to_si(40.0, :Celsius)
+t_qoi = qoi_times(case, results) ./ year
+P_prod = -compute(ThermalPowerQoI(case), case, results)
+T_prod = convert_from_si.(compute(TemperatureQoI(case), case, results), :Celsius)
+lifetime = compute(LifetimeQoI(case, minimum_temperature = T_min), case, results)
+println("Lifetime (40 °C): $(round(lifetime / year, digits = 1)) years")
+
+# We plot the production temperature and the produced power, skipping the
+# start-up transient in the first days of operation.
+ts = findfirst(t_qoi .> 0.01)
+fig = Figure(size = (800, 600))
+ax_T = Axis(fig[1, 1]; ylabel = "Production temperature (°C)")
+lines!(ax_T, t_qoi[ts:end], T_prod[ts:end]; color = :black, linewidth = 3)
+hlines!(ax_T, convert_from_si(T_min, :Celsius); color = :gray, linestyle = :dot)
+isfinite(lifetime) && vlines!(ax_T, lifetime / year; color = :red, label = "Lifetime")
+hidexdecorations!(ax_T, grid = false)
+ax_P = Axis(fig[2, 1]; xlabel = "Time (years)", ylabel = "Produced power (MW)")
+lines!(ax_P, t_qoi[ts:end], P_prod[ts:end] ./ MW; color = :black, linewidth = 3)
+isfinite(lifetime) && vlines!(ax_P, lifetime / year; color = :red)
+linkxaxes!(ax_T, ax_P)
+fig
+
+# The production temperature reaches 40 °C after about 45 years, while the
+# produced power declines from about 0.8 MW in the first weeks to about 0.45 MW.
+
 # ## Lateral Section Analysis
 # We analyze the performance of the lateral sections in the AGS system by
 # extracting temperature and power data along the lateral segments over time. This
@@ -215,7 +257,6 @@ ax_pwr = Axis( # Panel 2: Lateral power
     ylabel = "Power (MW)", xlabel = "Time (years)",
     limits = (nothing, (-0.05, 0.5))
 )
-MW = si_unit(:mega) * si_unit(:watt)
 plot_lateral_data!(ax_pwr, time, section_data[:Power] ./ MW, stacked = true)
 
 ax_lat = Axis( # Panel 3: Lateral well trajectories for reference
