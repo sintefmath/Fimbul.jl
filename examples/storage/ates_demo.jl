@@ -13,6 +13,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using Statistics
 using GLMakie
@@ -121,16 +122,18 @@ plot_reservoir(
 # We plot temperature deviation from the initial state around the wells after
 # the first and last charge and discharge stages, respectively.
 
-# Identify time steps for charge/discharge start and stop from the well controls
-# when charging (injection) and discharging (production) phases begin and e
+# The charge and discharge periods are found from the schedule with
+# `storage_cycles` from `Fimbul.QoIs`, which pairs each charge period with the
+# discharge period that follows it. Each period holds the range of report
+# steps it spans.
 times = convert_from_si.(cumsum(case.dt), :year)
 states = results.result.states
-n_steps = length(states)
-is_control = (f, ctrl) -> f[:Facility].control[:Hot] isa ctrl
-ch_start = findall([true; diff([is_control(f, InjectorControl) for f in case.forces]) .> 0])
-ch_stop = findall([false; diff([is_control(f, InjectorControl) for f in case.forces]) .< 0]) .- 1
-dch_start = findall([false; diff([is_control(f, ProducerControl) for f in case.forces]) .> 0])
-dch_stop = findall([false; diff([is_control(f, ProducerControl) for f in case.forces]) .< 0]) .- 1;
+periods = storage_periods(case)
+cycles = storage_cycles(case)
+charge_steps = [periods[c.charge].steps for c in cycles]
+discharge_steps = [periods[c.discharge].steps for c in cycles]
+ch_start, ch_stop = first.(charge_steps), last.(charge_steps)
+dch_start, dch_stop = first.(discharge_steps), last.(discharge_steps);
 
 # Calculate temperature changes for visualization
 # We focus on cells in the aquifer layer that show significant temperature changes (>1°C)
@@ -191,9 +194,9 @@ plot_well_results(results.wells)
 
 # ### Analyze derived ATES performance metrics
 # We examine key performance indicators for the ATES system: flow rate,
-# temperature, thermal effect, and energy recovery efficiency. The efficiency
-# (recovery factor) is the most critical metric, defined as the ratio of energy
-# extracted during discharge to energy injected during charge phases.
+# temperature, thermal power, and energy recovery efficiency. The efficiency
+# (recovery factor) is the most critical metric, defined as the ratio of heat
+# recovered during discharge to heat stored during charge.
 states = results.states;
 
 # Set up plotting utilities for performance metrics
@@ -248,30 +251,41 @@ ax_temp = make_axis(2, temp, "Temperature (°C)")
 plot_well_value!(ax_temp, temp)
 color_stages!(ax_temp)
 
-# Plot thermal power (effect) delivered by the system
-mrate = results.wells[:Hot][:mass_rate]
-Cp = mean(reservoir_model(case.model).data_domain[:component_heat_capacity])
-effect = mrate .* Cp .* temp
-effect_mwh = abs.(effect) .* 1.0e-6  # Convert to MW
-ax_effect = make_axis(3, effect_mwh, "Effect (MW)")
-plot_well_value!(ax_effect, effect_mwh)
-color_stages!(ax_effect)
+# Plot the thermal power of the hot well, computed with `ThermalPowerQoI`
+# relative to the initial aquifer temperature. It follows the sign convention
+# of the well rates: positive when heat is stored in the aquifer, negative when
+# it is recovered.
+power = compute(ThermalPowerQoI(case, wells = :Hot), case, results)
+power_mw = power .* 1.0e-6  # Convert to MW
+ax_power = make_axis(3, power_mw, "Thermal power (MW)")
+plot_well_value!(ax_power, power_mw)
+color_stages!(ax_power)
 
-# Plot energy recovery efficiency over discharge cycles
+# Plot energy recovery efficiency over discharge cycles: the heat recovered so
+# far in each discharge period relative to the heat stored in the preceding
+# charge period.
 ax_eta = make_axis(4, [-0.05, 1.05], "Efficiency (–)")
-energy = effect .* case.dt
-for k in eachindex(ch_start)
-    energy_ch = sum(energy[ch_start[k]:ch_stop[k]])
-    energy_dch = abs.(cumsum(energy[dch_start[k]:dch_stop[k]]))
+energy = power .* qoi_step_lengths(case, results)
+for k in eachindex(cycles)
+    energy_ch = sum(energy[charge_steps[k]])
+    energy_dch = cumsum(-energy[discharge_steps[k]])
     η = energy_dch ./ energy_ch
-    plot_well_value!(ax_eta, η, times[dch_start[k]:dch_stop[k]])
+    plot_well_value!(ax_eta, η, times[discharge_steps[k]])
 end
 color_stages!(ax_eta)
 fig_wells
 
+# The recovery efficiency at the end of each cycle is given directly by
+# `RecoveryEfficiencyQoI`. Without `wells = :Hot`, the cold well would also be
+# included. The cold water it injects during discharge would then count as
+# recovered heat relative to the initial aquifer temperature, so that the
+# result would depend on the charge and discharge temperatures as much as on
+# the losses in the aquifer.
+η = compute(RecoveryEfficiencyQoI(case, wells = :Hot), case, results)
+println("Recovery efficiency per cycle: ", round.(η, digits = 3))
+
 # The efficiency improves with each cycle as the thermal plume matures and
-# losses decrease, starting at approximately 81% in the first year and reaching
-# around 89% by year five.
+# losses decrease, from about 65% in the first year to about 79% by year five.
 
 # ### Aquifer temperature evolution
 # Examine the spatial and temporal temperature distribution in the aquifer to

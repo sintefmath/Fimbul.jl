@@ -22,6 +22,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using GLMakie
 
@@ -260,14 +261,14 @@ linkaxes!(filter(c -> c isa Axis, fig.content)...)
 fig
 
 # ### Power output over time
-# Compare the thermal power output for each inner pipe conductivity. Power is
-# computed as mass flow rate × heat capacity × (production temperature −
-# injection temperature). The power output drops considerably with increasing
-# inner pipe conductivity.
-function thermal_power(results; c_p = 4184.0joule / (kilogram * Kelvin))
-    w = results.wells[:CoaxialWell_inner]
-    return abs.(w[:mass_rate]) .* c_p .* (w[:temperature] .- base_args.temperature_inj)
-end
+# Compare the thermal power output for each inner pipe conductivity. The power
+# is computed with `ThermalPowerQoI` from `Fimbul.QoIs`, which follows the sign
+# convention of the well rates (positive when heat goes into the ground), so
+# the produced power is minus the QoI. For the closed loop, this is the mass
+# rate times the difference in specific enthalpy between the returned and the
+# supplied water. The power output drops considerably with increasing inner
+# pipe conductivity.
+thermal_power(case, results) = -compute(ThermalPowerQoI(case), case, results)
 
 fig = Figure(size = (800, 500))
 ax = Axis(
@@ -275,9 +276,9 @@ ax = Axis(
     xlabel = "Time (years)", ylabel = "Power (MW)"
 )
 colors_pipe = Makie.wong_colors()
-for (i, (results, label)) in enumerate(zip(results_pipe, labels_pipe))
+for (i, (case, results, label)) in enumerate(zip(cases_pipe, results_pipe, labels_pipe))
     lines!(
-        ax, results.time ./ year, thermal_power(results) ./ 1.0e6;
+        ax, qoi_times(case, results) ./ year, thermal_power(case, results) ./ 1.0e6;
         color = colors_pipe[i], linewidth = 4, label = label
     )
 end

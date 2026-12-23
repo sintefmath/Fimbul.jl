@@ -68,6 +68,8 @@ include("wells/rest_control.jl")
 include("cases/cases.jl")
 # Optimization
 include("optimization/objectives.jl")
+# Quantities of interest (submodule Fimbul.QoIs)
+include("qoi/QoIs.jl")
 # Other utilities
 include("utils.jl")
 # Externals

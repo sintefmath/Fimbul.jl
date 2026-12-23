@@ -25,9 +25,12 @@ Create an Aquifer Thermal Energy Storage (ATES) simulation case.
 ## Operational Parameters
 - `temperature_charge = 95°C`: Temperature of injected water during charging [K]
 - `temperature_discharge = 25°C`: Temperature of injected water during discharging [K]
-- `rate_charge = missing`: Injection/production rate during charging [m³/s]. If
-  missing, calculated based on a target thermal_radius = well_distance/2 or, if
-  well_distance missing, 250 m
+- `rate_charge = 360 m³/h`: Injection/production rate during charging [m³/s]
+  (given in SI; 360 m³/h ≈ 8640 m³/day is a large ATES system). The default
+  keeps both wells on their rate targets, so that charging and
+  discharging are balanced. If missing, calculated based on a target
+  thermal_radius = well_distance/4 or, if well_distance is missing, 125 m. Note
+  that high rates may make the wells switch to bottom hole pressure control
 - `rate_discharge = rate_charge`: Rate during discharging [m³/s]
 - `balanced_injection = true`: If true, the injection well target will be set
   equal to the production rate
@@ -51,7 +54,7 @@ function ates(;
         aquifer_layer = 3,
         temperature_charge = convert_to_si(95, :Celsius),
         temperature_discharge = convert_to_si(25, :Celsius),
-        rate_charge = missing,
+        rate_charge = 360.0meter^3 / hour,
         rate_discharge = rate_charge,
         balanced_injection = true,
         temperature_surface = convert_to_si(10.0, :Celsius),
