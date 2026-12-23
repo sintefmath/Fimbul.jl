@@ -114,10 +114,13 @@ function qoi_step_infos(dt, step)
     t = cumsum(dt)
     total = isempty(t) ? 0.0 : t[end]
     nstep = isempty(step) ? 0 : maximum(step)
-    return [Jutul.optimization_step_info(step[i], t[i], dt[i];
+    return [
+        Jutul.optimization_step_info(
+            step[i], t[i], dt[i];
             Nstep = nstep, total_time = total,
             substep_global = i, Nsubstep_global = length(dt)
-        ) for i in eachindex(dt)]
+        ) for i in eachindex(dt)
+    ]
 end
 
 context_times(ctx::QoIContext) = Float64[si[:time] for si in ctx.step_infos]
@@ -194,16 +197,16 @@ linear_terms(q::StepQoI) = ((q,), (1.0,))
 linear_terms(q::LinearStepQoI) = (q.terms, q.weights)
 
 function step_value(q::LinearStepQoI, model, state, step_info)
-    return sum(w*step_value(t, model, state, step_info) for (t, w) in zip(q.terms, q.weights))
+    return sum(w * step_value(t, model, state, step_info) for (t, w) in zip(q.terms, q.weights))
 end
 
 function Base.:*(a::Real, q::StepQoI)
     t, w = linear_terms(q)
-    return LinearStepQoI(t, map(x -> a*x, w))
+    return LinearStepQoI(t, map(x -> a * x, w))
 end
-Base.:*(q::StepQoI, a::Real) = a*q
-Base.:/(q::StepQoI, a::Real) = (1/a)*q
-Base.:-(q::StepQoI) = -1.0*q
+Base.:*(q::StepQoI, a::Real) = a * q
+Base.:/(q::StepQoI, a::Real) = (1 / a) * q
+Base.:-(q::StepQoI) = -1.0 * q
 function Base.:+(a::StepQoI, b::StepQoI)
     ta, wa = linear_terms(a)
     tb, wb = linear_terms(b)
@@ -232,14 +235,14 @@ ScaledQoI(q, scale, offset = 0.0) = ScaledQoI(q, promote(float(scale), float(off
 compute(q::ScaledQoI, ctx::QoIContext) = q.scale .* compute(q.qoi, ctx) .+ q.offset
 is_sum_qoi(q::ScaledQoI) = is_sum_qoi(q.qoi) && iszero(q.offset)
 function (q::ScaledQoI)(model, state, dt, step_info, forces)
-    return q.scale*q.qoi(model, state, dt, step_info, forces)
+    return q.scale * q.qoi(model, state, dt, step_info, forces)
 end
 
 Base.:*(a::Real, q::GeothermalQoI) = ScaledQoI(q, a)
-Base.:*(a::Real, q::ScaledQoI) = ScaledQoI(q.qoi, a*q.scale, a*q.offset)
-Base.:*(q::GeothermalQoI, a::Real) = a*q
-Base.:/(q::GeothermalQoI, a::Real) = (1/a)*q
-Base.:-(q::GeothermalQoI) = -1.0*q
+Base.:*(a::Real, q::ScaledQoI) = ScaledQoI(q.qoi, a * q.scale, a * q.offset)
+Base.:*(q::GeothermalQoI, a::Real) = a * q
+Base.:/(q::GeothermalQoI, a::Real) = (1 / a) * q
+Base.:-(q::GeothermalQoI) = -1.0 * q
 Base.:+(q::GeothermalQoI, c::Real) = ScaledQoI(q, 1.0, c)
 Base.:+(q::ScaledQoI, c::Real) = ScaledQoI(q.qoi, q.scale, q.offset + c)
 Base.:+(c::Real, q::GeothermalQoI) = q + c
@@ -256,7 +259,7 @@ function normalized(q::GeothermalQoI, case::JutulCase, result)
     v = value(compute(q, case, result))
     v isa Number || error("Only scalar QoIs can be normalized.")
     (isfinite(v) && !iszero(v)) || error("Cannot normalize a QoI with value $v.")
-    return (1/v)*q
+    return (1 / v) * q
 end
 
 # QoIs defined through another QoI (forward compute and objective type)
@@ -269,5 +272,5 @@ function (q::DerivedQoI)(model, state, dt, step_info, forces)
 end
 
 function Base.show(io::IO, q::GeothermalQoI)
-    print(io, nameof(typeof(q)))
+    return print(io, nameof(typeof(q)))
 end

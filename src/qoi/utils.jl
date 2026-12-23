@@ -39,7 +39,7 @@ function initial_reservoir_temperature(case::JutulCase; wells = :all)
         num += sum(WI .* T)
         den += sum(WI)
     end
-    return num/den
+    return num / den
 end
 
 """
@@ -58,7 +58,8 @@ If the level is never reached, the time is extrapolated from the last interval
 when `extrapolate = true` and it moves towards the level, otherwise `Inf` is
 returned.
 """
-function first_crossing_time(times, values, level;
+function first_crossing_time(
+        times, values, level;
         direction = :below,
         initial = (zero(eltype(times)), first(values)),
         extrapolate = false
@@ -77,14 +78,14 @@ function first_crossing_time(times, values, level;
     d[1] <= 0 && return t[1] + zero(eltype(d))
     for i in 2:length(t)
         if d[i] <= 0
-            θ = d[i-1]/(d[i-1] - d[i])
-            return t[i-1] + θ*(t[i] - t[i-1])
+            θ = d[i - 1] / (d[i - 1] - d[i])
+            return t[i - 1] + θ * (t[i] - t[i - 1])
         end
     end
     if extrapolate && length(t) > 1
-        slope = (d[end] - d[end-1])/(t[end] - t[end-1])
+        slope = (d[end] - d[end - 1]) / (t[end] - t[end - 1])
         if slope < 0
-            return t[end] - d[end]/slope
+            return t[end] - d[end] / slope
         end
     end
     return Inf + zero(eltype(d))

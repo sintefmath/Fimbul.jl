@@ -138,7 +138,8 @@ struct PerPeriodQoI{Q <: StepQoI} <: GeothermalQoI
     cumulative::Bool
 end
 
-function PerPeriodQoI(q::StepQoI, case::JutulCase;
+function PerPeriodQoI(
+        q::StepQoI, case::JutulCase;
         kind = :charge,
         cycles = false,
         cumulative = false,
@@ -190,8 +191,12 @@ inner_qoi(q::ChargedHeatQoI) = q.qoi
 
 function ChargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
     P = ThermalPowerQoI(case; kwargs...)
-    return ChargedHeatQoI(PerPeriodQoI(P, case; kind = :charge, cycles = cycles,
-        cumulative = cumulative, charge_temperature = charge_temperature))
+    return ChargedHeatQoI(
+        PerPeriodQoI(
+            P, case; kind = :charge, cycles = cycles,
+            cumulative = cumulative, charge_temperature = charge_temperature
+        )
+    )
 end
 
 """
@@ -209,8 +214,12 @@ inner_qoi(q::DischargedHeatQoI) = q.qoi
 
 function DischargedHeatQoI(case::JutulCase; cycles = false, cumulative = false, charge_temperature = :auto, kwargs...)
     P = -ThermalPowerQoI(case; kwargs...)
-    return DischargedHeatQoI(PerPeriodQoI(P, case; kind = :discharge, cycles = cycles,
-        cumulative = cumulative, charge_temperature = charge_temperature))
+    return DischargedHeatQoI(
+        PerPeriodQoI(
+            P, case; kind = :discharge, cycles = cycles,
+            cumulative = cumulative, charge_temperature = charge_temperature
+        )
+    )
 end
 
 """
@@ -258,7 +267,8 @@ struct RecoveryEfficiencyQoI{R, M} <: GeothermalQoI
     mass_recovery::M
 end
 
-function RecoveryEfficiencyQoI(case::JutulCase;
+function RecoveryEfficiencyQoI(
+        case::JutulCase;
         wells = :all,
         cumulative = false,
         charge_temperature = :auto,

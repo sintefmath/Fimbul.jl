@@ -207,7 +207,8 @@ struct ThermalPowerQoI{P} <: StepQoI
     parameters::P
 end
 
-function ThermalPowerQoI(case::JutulCase;
+function ThermalPowerQoI(
+        case::JutulCase;
         wells = :all,
         reference_temperature = :initial,
         reference_pressure = :mean,
@@ -217,7 +218,8 @@ function ThermalPowerQoI(case::JutulCase;
     w = QoIWells(model, wells)
     all_top = QoIWells(model, :all).top
     reference_pressure isa Real || reference_pressure in (:mean, :well) || error(
-        "reference_pressure must be :mean, :well or a pressure [Pa], was $reference_pressure.")
+        "reference_pressure must be :mean, :well or a pressure [Pa], was $reference_pressure."
+    )
     p_ref = reference_pressure isa Real ? Float64(reference_pressure) : reference_pressure
     useful_only = !isnothing(minimum_temperature)
     if useful_only
@@ -252,7 +254,7 @@ end
 function step_value(q::ThermalPowerQoI, model, state, step_info)
     w = q.wells
     if q.reference_pressure === :mean
-        p_mean = sum(top_node_value(state, t, :Pressure) for t in q.all_top)/length(q.all_top)
+        p_mean = sum(top_node_value(state, t, :Pressure) for t in q.all_top) / length(q.all_top)
     else
         p_mean = 0.0
     end
@@ -261,13 +263,13 @@ function step_value(q::ThermalPowerQoI, model, state, step_info)
         r = well_mass_rate(state, w.facility[i])
         H = well_surface_enthalpy(state, w.facility[i])
         if isnothing(q.reference_temperature)
-            v += r*H
+            v += r * H
             continue
         end
         if q.useful_only && !(r < 0)
             continue
         end
-        P = r*(H - reference_enthalpy(q, model, state, i, p_mean))
+        P = r * (H - reference_enthalpy(q, model, state, i, p_mean))
         v += q.useful_only ? min(P, zero(P)) : P
     end
     return v
@@ -307,7 +309,8 @@ struct HydraulicPowerQoI <: StepQoI
     net::Bool
 end
 
-function HydraulicPowerQoI(case::JutulCase;
+function HydraulicPowerQoI(
+        case::JutulCase;
         wells = :all,
         surface_pressure = si_unit(:atm),
         surface_depth = 0.0,
@@ -321,7 +324,8 @@ function HydraulicPowerQoI(case::JutulCase;
         wmodel = model.models[key]
         vars = Jutul.get_variables(wmodel)
         haskey(vars, :PhaseMassDensities) || error(
-            "Phase mass densities not found for well $name, needed for volumetric rates.")
+            "Phase mass densities not found for well $name, needed for volumetric rates."
+        )
         push!(sat, haskey(vars, :Saturations))
         push!(depth, wmodel.data_domain[:cell_centroids][3, node])
     end
@@ -333,7 +337,7 @@ function top_node_density(state, top, saturation_weighted)
     ρ = state[key][:PhaseMassDensities]
     if saturation_weighted
         S = state[key][:Saturations]
-        return sum(S[ph, node]*ρ[ph, node] for ph in axes(ρ, 1))
+        return sum(S[ph, node] * ρ[ph, node] for ph in axes(ρ, 1))
     end
     return ρ[1, node]
 end
@@ -346,8 +350,8 @@ function step_value(q::HydraulicPowerQoI, model, state, step_info)
         r = well_mass_rate(state, w.facility[i])
         p = top_node_value(state, w.top[i], :Pressure)
         ρ = top_node_density(state, w.top[i], q.saturation_weighted[i])
-        p_wellhead = p - ρ*g*(q.depth[i] - q.surface_depth)
-        P = r/ρ*(p_wellhead - q.surface_pressure)
+        p_wellhead = p - ρ * g * (q.depth[i] - q.surface_depth)
+        P = r / ρ * (p_wellhead - q.surface_pressure)
         v += q.net ? P : max(P, zero(P))
     end
     return v
@@ -371,7 +375,7 @@ end
 
 function step_value(q::ParasiticPowerQoI, model, state, step_info)
     P = step_value(q.hydraulic, model, state, step_info)
-    return max(P, zero(P))/q.pump_efficiency
+    return max(P, zero(P)) / q.pump_efficiency
 end
 
 """
@@ -400,12 +404,12 @@ Mean of the discount factor `(1 + rate)^(-s/unit)` over the step from `t - dt`
 to `t`: the exact discount of a value that is constant over the step.
 """
 function step_discount(rate, unit, t, dt)
-    d_end = (1.0 + rate)^(-t/unit)
-    a = log1p(rate)*dt/unit
-    return iszero(a) ? d_end : d_end*expm1(a)/a
+    d_end = (1.0 + rate)^(-t / unit)
+    a = log1p(rate) * dt / unit
+    return iszero(a) ? d_end : d_end * expm1(a) / a
 end
 
 function step_value(q::DiscountedQoI, model, state, step_info)
     d = step_discount(q.discount_rate, q.discount_unit, value(step_info[:time]), value(step_info[:dt]))
-    return d*step_value(q.qoi, model, state, step_info)
+    return d * step_value(q.qoi, model, state, step_info)
 end
