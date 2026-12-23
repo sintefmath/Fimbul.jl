@@ -36,7 +36,7 @@ end
 compute(q::TotalQoI, ctx::QoIContext) = sum(compute(q.qoi, ctx) .* context_step_lengths(ctx))
 is_sum_qoi(q::TotalQoI) = true
 function (q::TotalQoI)(model, state, dt, step_info, forces)
-    return step_value(q.qoi, model, state, step_info)*dt
+    return step_value(q.qoi, model, state, step_info) * dt
 end
 
 """
@@ -51,11 +51,11 @@ end
 
 function compute(q::AverageQoI, ctx::QoIContext)
     dt = context_step_lengths(ctx)
-    return sum(compute(q.qoi, ctx) .* dt)/sum(dt)
+    return sum(compute(q.qoi, ctx) .* dt) / sum(dt)
 end
 is_sum_qoi(q::AverageQoI) = true
 function (q::AverageQoI)(model, state, dt, step_info, forces)
-    return step_value(q.qoi, model, state, step_info)*dt/value(step_info[:total_time])
+    return step_value(q.qoi, model, state, step_info) * dt / value(step_info[:total_time])
 end
 
 """
@@ -83,12 +83,12 @@ function compute(q::IntervalQoI, ctx::QoIContext)
     dt = context_step_lengths(ctx)
     # Small tolerance so that report times on the boundaries go to the interval
     # that ends there
-    ix = [max(ceil(Int, ti/q.interval - 1e-8), 1) for ti in t]
+    ix = [max(ceil(Int, ti / q.interval - 1.0e-8), 1) for ti in t]
     n = maximum(ix)
     out = map(1:n) do k
         sel = ix .== k
         I = sum(v[sel] .* dt[sel])
-        q.average ? I/sum(dt[sel]) : I
+        q.average ? I / sum(dt[sel]) : I
     end
     return promote_eltype(out)
 end
@@ -127,8 +127,10 @@ function CrossingQoI(q::StepQoI, level; direction = :below, extrapolate = false)
 end
 
 function compute(q::CrossingQoI, ctx::QoIContext)
-    return first_crossing_time(context_times(ctx), compute(q.qoi, ctx), q.level;
-        direction = q.direction, extrapolate = q.extrapolate)
+    return first_crossing_time(
+        context_times(ctx), compute(q.qoi, ctx), q.level;
+        direction = q.direction, extrapolate = q.extrapolate
+    )
 end
 
 # Initial production temperature and the index of the step to start the search
@@ -148,7 +150,8 @@ end
 
 function check_initial_temperature(T)
     T isa Real || T in (:peak, :first) || error(
-        "initial_temperature must be :peak, :first or a temperature, was $T.")
+        "initial_temperature must be :peak, :first or a temperature, was $T."
+    )
     return T
 end
 
@@ -179,7 +182,8 @@ struct LifetimeQoI <: GeothermalQoI
     extrapolate::Bool
 end
 
-function LifetimeQoI(case::JutulCase;
+function LifetimeQoI(
+        case::JutulCase;
         wells = :all,
         minimum_temperature = nothing,
         temperature_drop = nothing,
@@ -187,12 +191,15 @@ function LifetimeQoI(case::JutulCase;
         extrapolate = false
     )
     isnothing(minimum_temperature) == isnothing(temperature_drop) && error(
-        "Give exactly one of minimum_temperature and temperature_drop.")
+        "Give exactly one of minimum_temperature and temperature_drop."
+    )
     optional_float(x) = isnothing(x) ? nothing : Float64(x)
     T0 = check_initial_temperature(initial_temperature)
-    return LifetimeQoI(TemperatureQoI(case, wells = wells, flow = :production),
+    return LifetimeQoI(
+        TemperatureQoI(case, wells = wells, flow = :production),
         optional_float(minimum_temperature), optional_float(temperature_drop),
-        T0 isa Real ? Float64(T0) : T0, extrapolate)
+        T0 isa Real ? Float64(T0) : T0, extrapolate
+    )
 end
 
 function compute(q::LifetimeQoI, ctx::QoIContext)
@@ -200,7 +207,8 @@ function compute(q::LifetimeQoI, ctx::QoIContext)
     T = compute(q.temperature, ctx)
     T0, i0 = initial_production_temperature(T, q.initial_temperature)
     T_min = isnothing(q.minimum_temperature) ? T0 - q.temperature_drop : q.minimum_temperature
-    return first_crossing_time(t[i0:end], T[i0:end], T_min;
+    return first_crossing_time(
+        t[i0:end], T[i0:end], T_min;
         direction = :below,
         initial = (i0 == 1 ? 0.0 : t[i0], T0),
         extrapolate = q.extrapolate
@@ -229,7 +237,8 @@ struct ThermalBreakthroughQoI <: GeothermalQoI
     extrapolate::Bool
 end
 
-function ThermalBreakthroughQoI(case::JutulCase;
+function ThermalBreakthroughQoI(
+        case::JutulCase;
         wells = :all,
         fraction = 0.5,
         initial_temperature = :peak,
@@ -239,7 +248,8 @@ function ThermalBreakthroughQoI(case::JutulCase;
     return ThermalBreakthroughQoI(
         TemperatureQoI(case, wells = wells, flow = :production),
         TemperatureQoI(case, wells = wells, flow = :injection),
-        Float64(fraction), T0 isa Real ? Float64(T0) : T0, extrapolate)
+        Float64(fraction), T0 isa Real ? Float64(T0) : T0, extrapolate
+    )
 end
 
 function compute(q::ThermalBreakthroughQoI, ctx::QoIContext)
@@ -248,7 +258,8 @@ function compute(q::ThermalBreakthroughQoI, ctx::QoIContext)
     T_inj = compute(q.injection, ctx)
     T0, i0 = initial_production_temperature(T_prod, q.initial_temperature)
     θ = (T0 .- T_prod) ./ (T0 .- T_inj)
-    return first_crossing_time(t[i0:end], θ[i0:end], q.fraction;
+    return first_crossing_time(
+        t[i0:end], θ[i0:end], q.fraction;
         direction = :above,
         initial = (i0 == 1 ? 0.0 : t[i0], 0.0),
         extrapolate = q.extrapolate
@@ -274,7 +285,8 @@ struct TracerBreakthroughQoI <: GeothermalQoI
     extrapolate::Bool
 end
 
-function TracerBreakthroughQoI(case::JutulCase;
+function TracerBreakthroughQoI(
+        case::JutulCase;
         wells = :all,
         tracer = 1,
         fraction = 0.5,
@@ -283,14 +295,16 @@ function TracerBreakthroughQoI(case::JutulCase;
     return TracerBreakthroughQoI(
         TracerQoI(case, wells = wells, flow = :production, tracer = tracer),
         TracerQoI(case, wells = wells, flow = :injection, tracer = tracer),
-        Float64(fraction), extrapolate)
+        Float64(fraction), extrapolate
+    )
 end
 
 function compute(q::TracerBreakthroughQoI, ctx::QoIContext)
     C_prod = compute(q.production, ctx)
     C_inj = compute(q.injection, ctx)
     c = ifelse.(C_inj .> 0, C_prod ./ C_inj, 0.0)
-    return first_crossing_time(context_times(ctx), c, q.fraction;
+    return first_crossing_time(
+        context_times(ctx), c, q.fraction;
         direction = :above,
         initial = (0.0, 0.0),
         extrapolate = q.extrapolate
@@ -318,17 +332,22 @@ end
 
 inner_qoi(q::ThermalRetardationQoI) = q.ratio
 
-function ThermalRetardationQoI(case::JutulCase;
+function ThermalRetardationQoI(
+        case::JutulCase;
         wells = :all,
         tracer = 1,
         fraction = 0.5,
         initial_temperature = :peak,
         extrapolate = false
     )
-    thermal = ThermalBreakthroughQoI(case; wells = wells, fraction = fraction,
-        initial_temperature = initial_temperature, extrapolate = extrapolate)
-    tracer_bt = TracerBreakthroughQoI(case; wells = wells, tracer = tracer,
-        fraction = fraction, extrapolate = extrapolate)
+    thermal = ThermalBreakthroughQoI(
+        case; wells = wells, fraction = fraction,
+        initial_temperature = initial_temperature, extrapolate = extrapolate
+    )
+    tracer_bt = TracerBreakthroughQoI(
+        case; wells = wells, tracer = tracer,
+        fraction = fraction, extrapolate = extrapolate
+    )
     return ThermalRetardationQoI(RatioQoI(thermal, tracer_bt))
 end
 
@@ -356,7 +375,8 @@ end
 
 inner_qoi(q::ParasiticLossFractionQoI) = q.ratio
 
-function ParasiticLossFractionQoI(case::JutulCase;
+function ParasiticLossFractionQoI(
+        case::JutulCase;
         wells = :all,
         pump_efficiency = 1.0,
         conversion_efficiency = nothing,
@@ -366,7 +386,7 @@ function ParasiticLossFractionQoI(case::JutulCase;
     )
     pump = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)
     gross = -ThermalPowerQoI(case; wells = wells, kwargs...)
-    isnothing(conversion_efficiency) || (gross = conversion_efficiency*gross)
+    isnothing(conversion_efficiency) || (gross = conversion_efficiency * gross)
     if timeseries
         return ParasiticLossFractionQoI(RatioQoI(pump, gross))
     end

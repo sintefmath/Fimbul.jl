@@ -54,7 +54,7 @@ function ates(;
         aquifer_layer = 3,
         temperature_charge = convert_to_si(95, :Celsius),
         temperature_discharge = convert_to_si(25, :Celsius),
-        rate_charge = 360.0meter^3/hour,
+        rate_charge = 360.0meter^3 / hour,
         rate_discharge = rate_charge,
         balanced_injection = true,
         temperature_surface = convert_to_si(10.0, :Celsius),

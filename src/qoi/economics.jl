@@ -46,7 +46,8 @@ struct LevelizedCostQoI{C, E} <: GeothermalQoI
     energy::E # discounted energy [J], a TotalQoI
 end
 
-function LevelizedCostQoI(case::JutulCase;
+function LevelizedCostQoI(
+        case::JutulCase;
         capex,
         discount_rate,
         discount_unit = si_unit(:year),
@@ -65,17 +66,21 @@ function LevelizedCostQoI(case::JutulCase;
     pump() = ParasiticPowerQoI(case; wells = wells, pump_efficiency = pump_efficiency, hydraulic...)
     if isnothing(conversion_efficiency)
         energy = disc(heat)
-        cost_terms = electricity_price > 0 ? (electricity_price/E)*pump() : nothing
+        cost_terms = electricity_price > 0 ? (electricity_price / E) * pump() : nothing
     else
-        energy = disc(conversion_efficiency*heat - pump())
+        energy = disc(conversion_efficiency * heat - pump())
         cost_terms = nothing
     end
     cost = isnothing(cost_terms) ? nothing : disc(cost_terms)
     # The operational cost rate is constant: its discounted integral does not
     # depend on the states and is added when the QoI is computed
     opex = Float64(opex_rate)
-    return LevelizedCostQoI(Float64(capex), E, (cost = cost, opex = opex,
-        rate = Float64(discount_rate), unit = Float64(discount_unit)), energy)
+    return LevelizedCostQoI(
+        Float64(capex), E, (
+            cost = cost, opex = opex,
+            rate = Float64(discount_rate), unit = Float64(discount_unit),
+        ), energy
+    )
 end
 
 function compute(q::LevelizedCostQoI, ctx::QoIContext)
@@ -83,7 +88,7 @@ function compute(q::LevelizedCostQoI, ctx::QoIContext)
     t = context_times(ctx)
     dt = context_step_lengths(ctx)
     d = step_discount.(c.rate, c.unit, t, dt)
-    cost = q.capex + c.opex*sum(dt .* d)
+    cost = q.capex + c.opex * sum(dt .* d)
     isnothing(c.cost) || (cost = cost + compute(c.cost, ctx))
-    return q.energy_unit*cost/compute(q.energy, ctx)
+    return q.energy_unit * cost / compute(q.energy, ctx)
 end

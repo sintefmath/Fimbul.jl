@@ -21,7 +21,8 @@ top_node_value(state, top, name) = state[top[1]][name][top[2]]
 
 function check_flow(flow)
     flow in (:all, :production, :injection) || error(
-        "flow must be :all, :production or :injection, was $flow.")
+        "flow must be :all, :production or :injection, was $flow."
+    )
     return flow
 end
 
@@ -37,12 +38,12 @@ function rate_weighted_mean(wells::QoIWells, state, flow, f)
         q = well_mass_rate(state, wells.facility[i])
         is_active_flow(q, flow) || continue
         v = f(i)
-        num += abs(q)*v
+        num += abs(q) * v
         den += abs(q)
         s += v
         m += 1
     end
-    return den > 0 ? num/den : (m > 0 ? s/m : NaN + zero(num))
+    return den > 0 ? num / den : (m > 0 ? s / m : NaN + zero(num))
 end
 
 """
@@ -130,7 +131,7 @@ PressureQoI(case::JutulCase; wells = :all) = PressureQoI(QoIWells(case.model, we
 
 function step_value(q::PressureQoI, model, state, step_info)
     top = q.wells.top
-    return sum(top_node_value(state, t, :Pressure) for t in top)/length(top)
+    return sum(top_node_value(state, t, :Pressure) for t in top) / length(top)
 end
 
 """
@@ -150,15 +151,18 @@ function TracerQoI(case::JutulCase; wells = :all, flow = :production, tracer = 1
     w = QoIWells(case.model, wells)
     for (name, (key, _)) in zip(w.names, w.top)
         haskey(Jutul.get_variables(case.model.models[key]), :TracerConcentrations) || error(
-            "No tracer concentrations found for well $name. Set up the model with tracers.")
+            "No tracer concentrations found for well $name. Set up the model with tracers."
+        )
     end
     return TracerQoI(w, check_flow(flow), tracer)
 end
 
 function step_value(q::TracerQoI, model, state, step_info)
     w = q.wells
-    return rate_weighted_mean(w, state, q.flow,
-        i -> state[w.top[i][1]][:TracerConcentrations][q.tracer, w.top[i][2]])
+    return rate_weighted_mean(
+        w, state, q.flow,
+        i -> state[w.top[i][1]][:TracerConcentrations][q.tracer, w.top[i][2]]
+    )
 end
 
 """

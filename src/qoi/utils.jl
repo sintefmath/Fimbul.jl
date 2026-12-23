@@ -137,7 +137,8 @@ well_storage(state, prm) = state
 function check_water_system(model)
     sys = JutulDarcy.reservoir_model(model).system
     sys isa Union{JutulDarcy.SinglePhaseSystem, H2OSystem} || error(
-        "Reference enthalpies are only supported for water systems (SinglePhaseSystem or H2OSystem), got $(typeof(sys)).")
+        "Reference enthalpies are only supported for water systems (SinglePhaseSystem or H2OSystem), got $(typeof(sys))."
+    )
     return nothing
 end
 

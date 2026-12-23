@@ -36,10 +36,10 @@ function storage_periods(case::JutulCase; charge_temperature = :auto)
     # Segments of report steps with the same forces
     bounds = [1]
     for i in 2:nstep
-        forces[i] === forces[i-1] || push!(bounds, i)
+        forces[i] === forces[i - 1] || push!(bounds, i)
     end
     push!(bounds, nstep + 1)
-    segments = [bounds[k]:(bounds[k+1] - 1) for k in 1:(length(bounds) - 1)]
+    segments = [bounds[k]:(bounds[k + 1] - 1) for k in 1:(length(bounds) - 1)]
     # Highest finite injection temperature of the operating wells in each
     # segment (-Inf if none injects at a given temperature, nothing for rest)
     T_inj = map(segments) do s
@@ -59,7 +59,7 @@ function storage_periods(case::JutulCase; charge_temperature = :auto)
     injection_temperatures = filter(T -> !isnothing(T) && isfinite(T), T_inj)
     if charge_temperature === :auto
         T_lo, T_hi = isempty(injection_temperatures) ? (0.0, 0.0) : extrema(injection_temperatures)
-        T_c = T_hi > T_lo ? (T_lo + T_hi)/2 : initial_reservoir_temperature(case)
+        T_c = T_hi > T_lo ? (T_lo + T_hi) / 2 : initial_reservoir_temperature(case)
     elseif charge_temperature isa Real
         T_c = charge_temperature
     else
