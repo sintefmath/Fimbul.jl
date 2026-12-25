@@ -23,6 +23,7 @@
 
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul
+using Fimbul.QoIs # Quantities of interest
 using HYPRE
 using GLMakie
 
@@ -219,20 +220,25 @@ end;
 
 # ## Thermal power
 # The thermal power of the system is the power of the simulated well
-# multiplied by four, computed from the mass rate and the temperature
-# difference between production and injection. We compute the average power
-# over the first `N` years of operation.
-function system_power(results; c_p = 4184.0joule / (kilogram * Kelvin))
-    w = results.wells[:BHE_inner]
-    return 4 .* abs.(w[:mass_rate]) .* c_p .* (w[:temperature] .- temperature_inj)
-end
+# multiplied by four. We compute it with `ThermalPowerQoI` from `Fimbul.QoIs`,
+# which follows the sign convention of the well rates (positive when heat goes
+# into the reservoir), so the produced power is minus the QoI. For the closed
+# loop, this is the heat carried out by the returned fluid minus that carried
+# in by the supplied fluid. With `reference_pressure = :well`, the enthalpy of
+# each side of the loop is measured relative to its own top pressure, so that
+# the pressure drop of about 10 bar between the supplied and the returned
+# fluid (the work of the circulation pump) does not count as heat. With the
+# default common reference pressure, the power would be about 25 kW lower,
+# which is the pumping power. The average power over the first `N` years of
+# operation is the first value of an `IntervalQoI` with an interval of `N`
+# years; the report steps of a quarter of a year end on the interval boundary.
+# Each design `d` holds its case and simulation results.
+system_power_qoi(case) = -4 * ThermalPowerQoI(case, reference_pressure = :well)
+system_power(d) = compute(system_power_qoi(d.case), d.case, d.results)
 
-function average_power(results, N = N_years)
-    t = results.time
-    dt = diff([0.0; t])
-    active = t .<= N * year + 1.0
-    P = system_power(results)
-    return sum(P[active] .* dt[active]) / sum(dt[active])
+function average_power(d, N = N_years)
+    q = IntervalQoI(system_power_qoi(d.case), interval = N * year, average = true)
+    return first(compute(q, d.case, d.results))
 end;
 
 # ## Evaluate designs
@@ -244,7 +250,8 @@ end;
 L_values = collect(1000.0:250.0:L_max)
 function simulate_design(θ, L)
     println("Simulating design θ = $(round(rad2deg(θ), digits = 2))°, L = $(round(L, digits = 1)) m, drilling cost $(round(drilling_cost(θ, L) / 1.0e6, digits = 2)) M€")
-    return run_case(design_case(θ, L))
+    case = design_case(θ, L)
+    return (case = case, results = run_case(case))
 end
 
 design_results = [simulate_design(θ, L) for θ in θ_values, L in L_values]
@@ -286,7 +293,7 @@ ax = Axis(
 for (i, θ) in enumerate(θ_values)
     r = design_results[i, end]
     lines!(
-        ax, r.time ./ year, system_power(r) ./ 1.0e6; color = cmap_θ[i],
+        ax, qoi_times(r.case, r.results) ./ year, system_power(r) ./ 1.0e6; color = cmap_θ[i],
         label = "$(round(Int, rad2deg(θ)))°"
     )
 end
