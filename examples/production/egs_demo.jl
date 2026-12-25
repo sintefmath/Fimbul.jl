@@ -5,11 +5,6 @@
 # extraction from hot dry rock formations where natural permeability is
 # insufficient for fluid circulation.
 
-# > [!NOTE]
-# > This example exhibits issues with grid orientation effects, and will
-# > be updated when necessary flux discretization improvements are in place in
-# > JutulDarcy.
-
 # Add required modules to namespace
 using Jutul, JutulDarcy, Fimbul # Core reservoir simulation framework
 using Fimbul.QoIs # Quantities of interest
@@ -37,7 +32,15 @@ GWh = si_unit(:giga) * si_unit(:watt) * si_unit(:hour);
 # 3. Random fracture angles with 200 m well spacing
 
 # ### Define shared simulation parameters
-# These parameters are common to all three runs.
+# These parameters are common to all three runs. We use a Cartesian tensor
+# mesh refined around the wells and fractures, with the horizontal well
+# sections and the fracture planes at cell centers. The alternative
+# unstructured mesh, extruded from a 2D mesh conforming to the well paths
+# (`mesh_type = :extruded`), gives grid orientation effects in the fracture
+# flow, which make the fractures perform differently. We also use the total
+# energy formulation, which conserves the sum of thermal and gravitational
+# potential energy, so that the water rising in the production wells is not
+# heated by the drop in pressure.
 well_depth = 2500.0meter # Vertical depth of wells [m]
 well_lateral = 1000.0meter # Length of horizontal well sections [m]
 bend_radius = 200.0meter  # Radius of quarter-arc bends in well trajectories [m]
@@ -52,6 +55,8 @@ common_args = (
     temperature_inj = convert_to_si(25.0, :Celsius), # Injection temperature
     num_years = num_years,
     hxy_min = 30.0,
+    mesh_type = :tensor, # Cartesian mesh refined around wells and fractures
+    energy_formulation = :total, # Conserve thermal and potential energy
     schedule_args = (report_interval = si_unit(:year) / 4,),
 );
 
@@ -299,10 +304,6 @@ plot_reservoir(
 plot_reservoir(case.model, Δstates; plot_res_args...)
 
 # ### Fracture ΔT
-# Note that there are visual grid orientation effects in the fracture
-# temperature distribution, contributes to accentuate differences in fracture
-# performance. The same is also evident in the next two runs. (See note at the
-# top of this example for details.)
 plot_fracture_dt_fig(case, inj, prod, results)
 
 # ### Fracture metrics
@@ -510,8 +511,8 @@ hidexdecorations!(ax_f, grid = false)
 fig
 
 # With 100 m well spacing, the production temperature falls below 50 °C after
-# about 2 years, and the parasitic load is about 5%. Doubling the spacing gives
-# a lifetime of about 11 years (extrapolated beyond the 10 simulated years)
-# and reduces the parasitic load to about 3.5%, since the larger swept volume
-# keeps the produced water hotter. The random fracture angles make little
-# difference.
+# about 2 years, and the parasitic load is about 4.7%. Doubling the spacing
+# gives a lifetime of about 9 years and reduces the parasitic load to about
+# 3.4%, since the larger swept volume keeps the produced water hotter. With
+# random fracture angles, the lifetime is reduced to about 5.5 years and the
+# parasitic load increases to about 4%.
