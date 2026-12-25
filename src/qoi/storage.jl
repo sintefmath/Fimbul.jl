@@ -248,22 +248,46 @@ end
     RecoveryEfficiencyQoI(case;
         wells = :all,
         cumulative = false,
+        time_series = false,
+        total = false,
         charge_temperature = :auto,
         kwargs...
     )
 
-Recovery efficiency of each storage cycle (see [`storage_cycles`](@ref)): heat
+Recovery efficiency of the storage cycles (see [`storage_cycles`](@ref)): heat
 discharged divided by heat charged (see [`ChargedHeatQoI`](@ref), the remaining
-keyword arguments go to [`ThermalPowerQoI`](@ref)). With `cumulative = true`,
-the ratio of the cumulative discharged and charged heat up to and including
-each cycle.
+keyword arguments go to [`ThermalPowerQoI`](@ref)). Only the charge and
+discharge periods of complete cycles count.
+
+- Default: one value per cycle, the heat discharged in its discharge period
+  divided by the heat charged in its charge period.
+- `cumulative = true`: one value per cycle, the ratio of the discharged and
+  charged heat summed over the cycles up to and including it.
+- `total = true`: a scalar, the heat discharged in all cycles divided by the
+  heat charged in all cycles (the last value with `cumulative = true`).
+- `time_series = true`: one value per output step (see [`qoi_times`](@ref)),
+  the heat discharged so far divided by the heat charged so far. Within each
+  cycle (the default), both are counted from the start of the cycle: the
+  value is zero while charging and during the rest before the discharge,
+  rises during the discharge, and ends at the value of the cycle. Steps that
+  are not part of a cycle are `NaN`. With `cumulative = true`, both are counted
+  from the start of the simulation, and the value at the end of each discharge
+  period is the cumulative value of that cycle (`NaN` before the first charge
+  period).
 
 A value above one usually means that the storage is not balanced, i.e. that
 more mass is produced than injected (see [`MassRecoveryQoI`](@ref)), or that
 the reservoir is warmer than the reference. A warning is given in that case.
 """
-struct RecoveryEfficiencyQoI{R, M} <: GeothermalQoI
-    ratio::R
+struct RecoveryEfficiencyQoI{P, M} <: GeothermalQoI
+    power::P
+    charge_of_step::Vector{Int} # cycle whose charge period holds each report step, 0 if none
+    discharge_of_step::Vector{Int} # cycle whose discharge period holds each report step, 0 if none
+    cycle_of_step::Vector{Int} # cycle from whose charge start to discharge end each report step is, 0 if none
+    n::Int
+    cumulative::Bool
+    time_series::Bool
+    total::Bool
     mass_recovery::M
 end
 
@@ -271,21 +295,70 @@ function RecoveryEfficiencyQoI(
         case::JutulCase;
         wells = :all,
         cumulative = false,
+        time_series = false,
+        total = false,
         charge_temperature = :auto,
         kwargs...
     )
-    kw = (wells = wells, cycles = true, cumulative = cumulative, charge_temperature = charge_temperature)
-    discharged = DischargedHeatQoI(case; kw..., kwargs...)
-    charged = ChargedHeatQoI(case; kw..., kwargs...)
-    m = MassRecoveryQoI(case; wells = wells, cumulative = cumulative, charge_temperature = charge_temperature)
-    return RecoveryEfficiencyQoI(RatioQoI(discharged, charged), m)
+    total && (cumulative || time_series) && error(
+        "total = true gives a scalar and cannot be combined with cumulative or time_series. Use cumulative = true and time_series = true for the time series of the total recovery efficiency."
+    )
+    P = ThermalPowerQoI(case; wells = wells, kwargs...)
+    periods = storage_periods(case, charge_temperature = charge_temperature)
+    cycles = pair_cycles(periods)
+    nstep = length(case.dt)
+    charge_of_step, discharge_of_step, cycle_of_step = zeros(Int, nstep), zeros(Int, nstep), zeros(Int, nstep)
+    for (k, c) in enumerate(cycles)
+        ch, dis = periods[c.charge].steps, periods[c.discharge].steps
+        charge_of_step[ch] .= k
+        discharge_of_step[dis] .= k
+        cycle_of_step[first(ch):last(dis)] .= k
+    end
+    m = MassRecoveryQoI(case; wells = wells, charge_temperature = charge_temperature)
+    return RecoveryEfficiencyQoI(
+        P, charge_of_step, discharge_of_step, cycle_of_step, length(cycles),
+        cumulative, time_series, total, m
+    )
 end
 
 function compute(q::RecoveryEfficiencyQoI, ctx::QoIContext)
-    η = compute(q.ratio, ctx)
-    if any(value.(η) .> 1)
+    # Heat charged and discharged in each output step
+    E = compute(q.power, ctx) .* context_step_lengths(ctx)
+    steps = context_report_steps(ctx)
+    charge, discharge, cycle = q.charge_of_step[steps], q.discharge_of_step[steps], q.cycle_of_step[steps]
+    E_ch = ifelse.(charge .> 0, E, zero(eltype(E)))
+    E_dis = ifelse.(discharge .> 0, -E, zero(eltype(E)))
+    # Efficiency of each cycle, also used for the check below
+    ch = promote_eltype([sum(E_ch[charge .== k]) for k in 1:q.n])
+    dis = promote_eltype([sum(E_dis[discharge .== k]) for k in 1:q.n])
+    η_cycle = dis ./ ch
+    if any(value.(η_cycle) .> 1)
         m = compute(q.mass_recovery, ctx)
-        @warn "Recovery efficiency above one ($(round.(value.(η), digits = 3))). Check that the storage is balanced: mass recovery is $(round.(value.(m), digits = 3))."
+        @warn "Recovery efficiency above one ($(round.(value.(η_cycle), digits = 3))). Check that the storage is balanced: mass recovery is $(round.(value.(m), digits = 3))."
     end
-    return η
+    if q.total
+        return sum(dis) / sum(ch)
+    elseif !q.time_series
+        return q.cumulative ? cumsum(dis) ./ cumsum(ch) : η_cycle
+    elseif q.cumulative
+        return cumsum(E_dis) ./ cumsum(E_ch)
+    else
+        # Running sums that restart at the first step of each cycle
+        η = similar(E, promote_type(eltype(E), Float64))
+        s_ch = s_dis = zero(eltype(E))
+        for i in eachindex(E)
+            k = cycle[i]
+            if k == 0
+                η[i] = NaN
+                continue
+            end
+            if i == 1 || cycle[i - 1] != k
+                s_ch = s_dis = zero(eltype(E))
+            end
+            s_ch += E_ch[i]
+            s_dis += E_dis[i]
+            η[i] = s_dis / s_ch
+        end
+        return η
+    end
 end
