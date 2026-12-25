@@ -14,8 +14,12 @@ using GLMakie
 # ## Set up case
 # The injector and producer wells are placed 100 m apart at the top, and run
 # parallel down to 800 m depth before they diverge to a distance of 1000 m at
-# 2500 m depth.
-case = geothermal_doublet();
+# 2500 m depth. We use the total energy formulation, which conserves the sum
+# of thermal and gravitational potential energy. With conservation of thermal
+# energy only, the work done by gravity on the rising water is not accounted
+# for, and the water would be heated by several degrees by the drop in
+# pressure on its way up the production well.
+case = geothermal_doublet(energy_formulation = :total);
 
 # ## Inspect model
 # We first plot the computational mesh and wells. The mesh is refined around
@@ -43,7 +47,7 @@ plot_reservoir(
 )
 
 # ## Simulate geothermal energy production
-# We simulate the geothermal doublet for 200 years. The producer is set to
+# We simulate the geothermal doublet for 100 years. The producer is set to
 # produce at a rate of 300 m^3/hour with a lower BHP limit of 1 bar, while the
 # injector is set to reinject the produced water, lowered to a temperature of 20
 # °C.
@@ -101,40 +105,51 @@ end
 axislegend(ax; position = :lb)
 fig
 
-# The first sign of cooling appears after about 45 years. The thermal front
-# itself does not reach the producer within the 200 simulated years, so the
+# The first sign of cooling appears after about 43 years. The thermal front
+# itself does not reach the producer within the 100 simulated years, so the
 # 50% breakthrough time is `Inf`.
 
 # ### Well temperature evolution
 # For a more detailed analysis of the production temperature evolution, we plot
 # the temperature inside the production well as a function of well depth for all
-# 200 years of production. We also highlight the temperature at selected
-# timesteps (7, 21, 65, and 200 years).
+# 100 years of production. We also highlight the temperature at selected
+# timesteps (12, 25, 50, and 100 years). The water cools slightly on its way up
+# the well, as it loses heat to the colder rock.
 states = results.result.states
 times = convert_from_si.(cumsum(case.dt), :year)
 geo = tpfv_geometry(msh)
 
-fig = Figure(size = (1200, 800))
-ax = Axis(fig[1, 1], xlabel = "Temperature (°C)", ylabel = "Depth (m)", yreversed = true)
+# The lower panel shows only the aquifer section of the well.
+fig = Figure(size = (1200, 1067))
+ax = Axis(fig[1, 1], ylabel = "Depth (m)", yreversed = true)
+ax_aq = Axis(fig[2, 1], xlabel = "Temperature (°C)", ylabel = "Depth (m)", yreversed = true)
+rowsize!(fig.layout, 2, Auto(1 / 3))
 colors = cgrad(:seaborn_icefire_gradient, length(states), categorical = true);
 # Plot temperature profiles for all timesteps with transparency
-for (n, state) in enumerate(states)
+for (n, state) in enumerate(states), a in (ax, ax_aq)
     T = convert_from_si.(state[:Producer][:Temperature], :Celsius)
     plot_mswell_values!(
-        ax, case.model, :Producer, T;
+        a, case.model, :Producer, T;
         geo = geo, linewidth = 4, color = colors[n], alpha = 0.25
     )
 end
 # Highlight selected timesteps with solid lines and labels
 timesteps = [12, 25, 50, 100]
-for n in timesteps
+for n in timesteps, a in (ax, ax_aq)
     T = convert_from_si.(states[n][:Producer][:Temperature], :Celsius)
     plot_mswell_values!(
-        ax, case.model, :Producer, T;
-        geo = geo, linewidth = 4, color = colors[n], label = "$(times[n]) years"
+        a, case.model, :Producer, T;
+        geo = geo, linewidth = 4, color = colors[n],
+        label = a === ax ? "$(times[n]) years" : nothing
     )
 end
 axislegend(ax; position = :lt, fontsize = 20)
+# Limit the lower panel to the aquifer (2400-2500 m depth)
+z_well = case.model.models[:Producer].data_domain[:cell_centroids][3, :]
+in_aquifer = 2400.0 .<= z_well .<= 2500.0
+T_aquifer = [convert_from_si.(s[:Producer][:Temperature][in_aquifer], :Celsius) for s in states]
+T_lo, T_hi = extrema(vcat(T_aquifer...))
+limits!(ax_aq, T_lo - 0.5, T_hi + 0.5, 2390.0, 2510.0)
 fig
 
 # We can clearly see the footprint of the cold front in the aquifer (2400-2500 m

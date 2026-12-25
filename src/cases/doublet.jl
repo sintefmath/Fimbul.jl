@@ -21,6 +21,11 @@ Generic setup function for geothermal doublet case
   surface.
 - `num_years = 200`: Number of years to run the simulation.
 - `report_interval = si_unit(:year)`: Reporting interval for the simulation.
+- `energy_formulation = :thermal`: Conserved energy, `:thermal` (thermal energy)
+  or `:total` (thermal and gravitational potential energy), see
+  `JutulDarcy.add_thermal_to_model!`. With `:thermal`, water that rises in the
+  production well is heated by the drop in pressure, by about ``g Δz/c_p``
+  (about 6 K over 2500 m), since the work done by gravity is not accounted for.
 
 """
 function geothermal_doublet(;
@@ -40,6 +45,7 @@ function geothermal_doublet(;
         temperature_surface = convert_to_si(10.0, :Celsius),
         num_years = 100,
         report_interval = si_unit(:year),
+        energy_formulation = :thermal,
     )
 
     trajectory_inj = [
@@ -109,6 +115,7 @@ function geothermal_doublet(;
     model = setup_reservoir_model(
         domain, :geothermal,
         wells = [well_inj, well_prod],
+        energy_formulation = energy_formulation,
     )
     rmodel = reservoir_model(model)
     push!(rmodel.output_variables, :PhaseViscosities)
