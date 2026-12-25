@@ -199,19 +199,23 @@ plot_well_results(results.wells)
 # recovered during discharge to heat stored during charge.
 states = results.states;
 
-# Set up plotting utilities for performance metrics
+# Set up plotting utilities for performance metrics. The panels share the
+# time axis, which is labeled only on the bottom panel.
 fig_wells = Figure(size = (800, 1000))
 lcolor = cgrad(:seaborn_icefire_gradient, 10, categorical = true)[8]
+num_panels = 4
 function make_axis(n, val, name)
     vmin, vmax = minimum(val), maximum(val)
     dv = vmax - vmin
     pad = 0.1 * dv
-    return Axis(
+    ax = Axis(
         fig_wells[n, 1],
         xlabel = "Time (years)",
         ylabel = name,
         limits = ((times[1], times[end]), (vmin - pad, vmax + pad)),
     )
+    n < num_panels && hidexdecorations!(ax, grid = false, ticks = false)
+    return ax
 end
 function plot_well_value!(ax, val, x = times)
     return lines!(ax, x, val, color = lcolor, linewidth = 3)
