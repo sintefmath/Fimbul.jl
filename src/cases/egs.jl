@@ -143,8 +143,10 @@ function egs_tensor_mesh(
     y = graded_coordinates(
         yf[1] - 2 * fracture_radius, yf[2] + 2 * fracture_radius,
         [(yf..., hxy_min)],
-        vcat([(yv, hxy_min) for yv in unique(round.([traj[1, 2] for traj in all_coords], digits = 6))],
-            [(yv, h_fracture) for yv in y_fracs]);
+        vcat(
+            [(yv, hxy_min) for yv in unique(round.([traj[1, 2] for traj in all_coords], digits = 6))],
+            [(yv, h_fracture) for yv in y_fracs]
+        );
         growth = growth, h_max = h_max
     )
     # z: refined across the fracture disks, with the lateral sections at cell
