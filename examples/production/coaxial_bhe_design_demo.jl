@@ -225,11 +225,14 @@ end;
 # into the reservoir), so the produced power is minus the QoI. For the closed
 # loop, this is the heat carried out by the returned fluid minus that carried
 # in by the supplied fluid. With `reference_pressure = :well`, the enthalpy of
-# each side of the loop is measured relative to its own top pressure, so that
-# the pressure drop of about 10 bar between the supplied and the returned
-# fluid (the work of the circulation pump) does not count as heat. With the
-# default common reference pressure, the power would be about 25 kW lower,
-# which is the pumping power. The average power over the first `N` years of
+# each side of the loop is measured relative to the enthalpy at its own top
+# pressure, so that only the temperature difference between the returned and
+# the supplied fluid counts, as for a heat meter at the surface. This includes
+# the work of the circulation pump, which is turned into heat by friction in
+# the loop (the supplied fluid is at about 10 bar higher pressure than the
+# returned fluid). With the default common reference pressure, the power is
+# the heat taken from the rock alone, about 25 kW lower than here, which is
+# the pumping power. The average power over the first `N` years of
 # operation is the first value of an `IntervalQoI` with an interval of `N`
 # years; the report steps of a quarter of a year end on the interval boundary.
 # Each design `d` holds its case and simulation results.
