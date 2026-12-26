@@ -19,7 +19,7 @@ using GLMakie
 # energy only, the work done by gravity on the rising water is not accounted
 # for, and the water would be heated by several degrees by the drop in
 # pressure on its way up the production well.
-case = geothermal_doublet(energy_formulation = :total);
+case = geothermal_doublet(model_args = (energy_formulation = :total,));
 
 # ## Inspect model
 # We first plot the computational mesh and wells. The mesh is refined around

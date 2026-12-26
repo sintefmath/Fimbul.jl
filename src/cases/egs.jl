@@ -217,9 +217,11 @@ well with branches coupled at a shared top node.
   Defaults to `10 * hxy_min`.
 - `mesh_growth = 1.3`: Largest ratio between the sizes of neighboring cells
   for `mesh_type = :tensor`.
-- `energy_formulation = :thermal`: Conserved energy, `:thermal` (thermal energy)
-  or `:total` (thermal and gravitational potential energy), see
-  `JutulDarcy.add_thermal_to_model!`.
+- `model_args = NamedTuple()`: Extra keyword arguments passed on to
+  `JutulDarcy.setup_fractured_reservoir_model` (and from there to
+  `setup_reservoir_model`), e.g. `(energy_formulation = :total,)` to conserve
+  thermal and gravitational potential energy (see
+  `JutulDarcy.add_thermal_to_model!`).
 - `mesh_args = NamedTuple()`: Extra keyword arguments forwarded to `extruded_mesh`
 - `schedule_args = NamedTuple()`: Extra keyword arguments forwarded to
   `make_schedule` (e.g. `report_interval`)
@@ -248,7 +250,7 @@ function egs(
         h_fracture = missing,
         h_max = missing,
         mesh_growth = 1.3,
-        energy_formulation = :thermal,
+        model_args = NamedTuple(),
         mesh_args = NamedTuple(),
         schedule_args = NamedTuple(),
         info_level::Int = 0
@@ -549,7 +551,7 @@ function egs(
     model = JutulDarcy.setup_fractured_reservoir_model(
         matrix_domain, frac_domain, :geothermal;
         wells = wells, block_backend = true,
-        energy_formulation = energy_formulation
+        model_args...
     )
 
     for (well_name, well_model) in get_model_wells(model; data_domain = true)

@@ -53,7 +53,7 @@ common_args = (
     num_years = num_years,
     hxy_min = 30.0,
     mesh_type = :tensor, # Cartesian mesh refined around wells and fractures
-    energy_formulation = :total, # Conserve thermal and potential energy
+    model_args = (energy_formulation = :total,), # Conserve thermal and potential energy
     schedule_args = (report_interval = si_unit(:year) / 4,),
 );
 
