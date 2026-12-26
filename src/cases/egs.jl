@@ -58,6 +58,112 @@ function egs_well_coordinates(;
 end
 
 """
+    graded_coordinates(lo, hi, fine, centers; growth = 1.3, h_max = Inf, num_samples = 10_000)
+
+Node coordinates of a graded one-dimensional tensor-mesh axis on `[lo, hi]`.
+`centers` is a collection of `(x, h)` pairs: a cell of size `h` is placed
+centered at `x`. `fine` is a collection of `(a, b, h)` intervals in which the
+cells are at most of size `h`. Away from these, the cell size grows by at most
+the factor `growth` from one cell to the next, up to `h_max`. Cells centered at
+points closer than their sizes are merged into the first one.
+"""
+function graded_coordinates(lo, hi, fine, centers; growth = 1.3, h_max = Inf, num_samples = 10_000)
+    lo < hi || error("lo must be smaller than hi")
+    # Target cell size at x: grows linearly with the distance from the refined
+    # regions, which corresponds to a geometric growth of the cell sizes
+    function target_size(x)
+        s = h_max
+        for (a, b, h) in fine
+            d = max(a - x, x - b, 0.0)
+            s = min(s, h + (growth - 1) * d)
+        end
+        for (c, h) in centers
+            d = max(abs(x - c) - h / 2, 0.0)
+            s = min(s, h + (growth - 1) * d)
+        end
+        return s
+    end
+    # Forced nodes: the faces of the centered cells
+    forced = Tuple{Float64, Float64}[]
+    for (c, h) in sort(collect(centers), by = first)
+        a, b = c - h / 2, c + h / 2
+        (a > lo && b < hi) || continue
+        (isempty(forced) || a >= last(forced)[2]) || continue
+        push!(forced, (a, b))
+    end
+    breaks = vcat(lo, collect(Iterators.flatten(forced)), hi)
+    nodes = [Float64(lo)]
+    for i in 1:(length(breaks) - 1)
+        a, b = breaks[i], breaks[i + 1]
+        b - a > 1.0e-10 || continue
+        if any(f -> f[1] ≈ a && f[2] ≈ b, forced)
+            push!(nodes, b)
+            continue
+        end
+        # Equidistribute the cells in the mapping x -> ∫ 1/target_size
+        x = range(a, b, length = num_samples)
+        w = 1 ./ target_size.(x)
+        φ = vcat(0.0, cumsum((w[1:(end - 1)] .+ w[2:end]) ./ 2 .* step(x)))
+        n = max(1, round(Int, φ[end]))
+        for k in 1:(n - 1)
+            φk = k * φ[end] / n
+            j = clamp(searchsortedlast(φ, φk), 1, num_samples - 1)
+            θ = (φk - φ[j]) / (φ[j + 1] - φ[j])
+            push!(nodes, x[j] + θ * (x[j + 1] - x[j]))
+        end
+        push!(nodes, b)
+    end
+    return nodes
+end
+
+# Tensor (Cartesian) mesh for the EGS case, refined around the wells and the
+# fractures: the lateral sections of the wells and the fracture planes (at zero
+# rotation angle) are at cell centers.
+function egs_tensor_mesh(
+        all_coords, frac_positions, fracture_radius, z_bottom;
+        hxy_min, h_fracture, h_max, growth
+    )
+    x_wells = [mean(traj[:, 1]) for traj in all_coords]
+    z_laterals = [maximum(traj[:, 3]) for traj in all_coords]
+    y_min = minimum(minimum(traj[:, 2]) for traj in all_coords)
+    y_max = maximum(maximum(traj[:, 2]) for traj in all_coords)
+    y_fracs = [p[2] for p in frac_positions]
+    z_fracs = [p[3] for p in frac_positions]
+    R = 1.1 * fracture_radius
+    # x: refined across the fracture disks, with the wells at cell centers
+    xf = (minimum(x_wells) - R, maximum(x_wells) + R)
+    x = graded_coordinates(
+        xf[1] - 2 * fracture_radius, xf[2] + 2 * fracture_radius,
+        [(xf..., hxy_min)], [(xw, hxy_min) for xw in unique(x_wells)];
+        growth = growth, h_max = h_max
+    )
+    # y: refined along the wells, with fine cells centered at the fracture
+    # planes and at the vertical sections of the wells
+    yf = (min(y_min, minimum(y_fracs) - R), max(y_max, maximum(y_fracs) + hxy_min))
+    y = graded_coordinates(
+        yf[1] - 2 * fracture_radius, yf[2] + 2 * fracture_radius,
+        [(yf..., hxy_min)],
+        vcat(
+            [(yv, hxy_min) for yv in unique(round.([traj[1, 2] for traj in all_coords], digits = 6))],
+            [(yv, h_fracture) for yv in y_fracs]
+        );
+        growth = growth, h_max = h_max
+    )
+    # z: refined across the fracture disks, with the lateral sections at cell
+    # centers
+    z_c = mean(z_fracs)
+    z = graded_coordinates(
+        0.0, z_bottom,
+        [(z_c - R, z_c + R, hxy_min)], [(zl, hxy_min) for zl in unique(z_laterals)];
+        growth = growth, h_max = h_max
+    )
+    sizes = (diff(x), diff(y), diff(z))
+    dims = length.(sizes)
+    msh = UnstructuredMesh(CartesianMesh(dims, sizes, origin = (x[1], y[1], z[1])))
+    return msh, ones(Int, prod(dims))
+end
+
+"""
     egs(injector_coords, producer_coords, fracture_radius, fracture_spacing; kwargs...)
 
 Set up an Enhanced Geothermal System (EGS) simulation case using a Discrete
@@ -100,9 +206,31 @@ well with branches coupled at a shared top node.
 - `temperature_inj = 25°C`: Injection temperature
 - `rate = 0.1 m³/s`: Total volumetric injection rate (at reference density 1000 kg/m³)
 - `num_years = 20`: Number of years to simulate
+- `model_args = NamedTuple()`: Extra keyword arguments passed on to
+  `JutulDarcy.setup_fractured_reservoir_model` (and from there to
+  `setup_reservoir_model`), e.g. `(energy_formulation = :total,)` to conserve
+  thermal and gravitational potential energy (see
+  `JutulDarcy.add_thermal_to_model!`).
+- `mesh_args = NamedTuple()`: Mesh options, see below.
+
+# Mesh options
+The entries of `mesh_args` (all optional):
+- `type = :extruded`: `:extruded` for an unstructured mesh extruded from a 2D
+  mesh conforming to the well footprints (see `extruded_mesh`), or `:tensor`
+  for a Cartesian tensor mesh refined around the wells and fractures, with the
+  well laterals and (unrotated) fracture planes at cell centers. The tensor
+  mesh avoids the grid orientation effects of the extruded mesh.
 - `hxy_min = missing`: Minimum cell size in the x-y plane [m]. Defaults to
   `min(well_spacing / 3, fracture_radius / 4)` when `missing`.
-- `mesh_args = NamedTuple()`: Extra keyword arguments forwarded to `extruded_mesh`
+- `h_fracture = missing`: Cell size normal to the fracture planes for
+  `type = :tensor` [m]. Defaults to `hxy_min / 3`.
+- `h_max = missing`: Largest cell size for `type = :tensor` [m]. Defaults to
+  `10 * hxy_min`.
+- `growth = 1.3`: Largest ratio between the sizes of neighboring cells for
+  `type = :tensor`.
+- Any other entries are passed on to `extruded_mesh` for `type = :extruded`.
+
+The keyword argument `hxy_min` is deprecated: use `mesh_args = (hxy_min = ...,)`.
 - `schedule_args = NamedTuple()`: Extra keyword arguments forwarded to
   `make_schedule` (e.g. `report_interval`)
 - `info_level = 0`: Verbosity level (0 = silent, 1 = progress messages)
@@ -125,7 +253,8 @@ function egs(
         temperature_inj = convert_to_si(25, :Celsius),
         rate = 100kilogram / second / (1000kilogram / meter^3),
         num_years = 20,
-        hxy_min::Union{Missing, Float64} = missing,
+        hxy_min = missing,
+        model_args = NamedTuple(),
         mesh_args = NamedTuple(),
         schedule_args = NamedTuple(),
         info_level::Int = 0
@@ -190,8 +319,19 @@ function egs(
     z_wells = [maximum(traj[:, 3]) for traj in all_coords]
     x_wells = [mean(traj[:, 1])    for traj in all_coords]
 
+    # ── Mesh options ─────────────────────────────────────────────────────────
+    if !ismissing(hxy_min)
+        Base.depwarn("The keyword argument hxy_min of egs is deprecated, use mesh_args = (hxy_min = ...,)", :egs)
+        mesh_args = merge((hxy_min = hxy_min,), mesh_args)
+    end
+    mesh_defaults = (type = :extruded, hxy_min = missing, h_fracture = missing, h_max = missing, growth = 1.3)
+    mesh_args = merge(mesh_defaults, mesh_args)
+    mesh_type, hxy_min, h_fracture, h_max, mesh_growth =
+        mesh_args.type, mesh_args.hxy_min, mesh_args.h_fracture, mesh_args.h_max, mesh_args.growth
+    extruded_args = Base.structdiff(mesh_args, mesh_defaults)
+
     Δx_min = length(x_wells) > 1 ? minimum(abs.(diff(sort(x_wells)))) : 2.0 * fracture_radius
-    hxy_min = ismissing(hxy_min) ? min(Δx_min / 3.0, fracture_radius / 4.0) : hxy_min
+    hxy_min = ismissing(hxy_min) ? min(Δx_min / 3.0, fracture_radius / 4.0) : Float64(hxy_min)
 
     x_c = mean(x_wells)
     z_c = mean([p[3] for p in frac_positions])
@@ -223,15 +363,27 @@ function egs(
     # Shift cell constraints by hxy_min/2 so well coordinates don't land on cell boundaries
     cell_constraints = [c .+ hxy_min / 2 for c in cell_constraints]
 
-    info_level > 0 && @info "Building extruded mesh ($n_frac fractures, hxy_min = $hxy_min m)"
-    # ── Build extruded matrix mesh ─────────────────────────────────────────────
-    msh, layers, _ = extruded_mesh(
-        cell_constraints, depths;
-        hxy_min = hxy_min,
-        hz = hz,
-        offset_rel = 1.0,
-        mesh_args...
-    )
+    mesh_type in (:extruded, :tensor) || error("mesh_args.type must be :extruded or :tensor, was :$mesh_type")
+    if mesh_type == :tensor
+        info_level > 0 && @info "Building tensor mesh ($n_frac fractures, hxy_min = $hxy_min m)"
+        msh, layers = egs_tensor_mesh(
+            all_coords, frac_positions, fracture_radius, depths[end];
+            hxy_min = hxy_min,
+            h_fracture = ismissing(h_fracture) ? hxy_min / 3 : Float64(h_fracture),
+            h_max = ismissing(h_max) ? 10 * hxy_min : Float64(h_max),
+            growth = mesh_growth
+        )
+    else
+        info_level > 0 && @info "Building extruded mesh ($n_frac fractures, hxy_min = $hxy_min m)"
+        # ── Build extruded matrix mesh ─────────────────────────────────────────
+        msh, layers, _ = extruded_mesh(
+            cell_constraints, depths;
+            hxy_min = hxy_min,
+            hz = hz,
+            offset_rel = 1.0,
+            extruded_args...
+        )
+    end
 
     # ── Add DFM fractures ────────────────────────────────────────────────────
     info_level > 0 && @info "Generating fractures and cutting mesh"
@@ -413,7 +565,8 @@ function egs(
     info_level > 0 && @info "Setting up DFM model"
     model = JutulDarcy.setup_fractured_reservoir_model(
         matrix_domain, frac_domain, :geothermal;
-        wells = wells, block_backend = true
+        wells = wells, block_backend = true,
+        model_args...
     )
 
     for (well_name, well_model) in get_model_wells(model; data_domain = true)

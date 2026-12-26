@@ -205,8 +205,12 @@ isfinite(lifetime) && vlines!(ax_P, lifetime / year; color = :red)
 linkxaxes!(ax_T, ax_P)
 fig
 
-# The production temperature reaches 40 °C after about 45 years, while the
-# produced power declines from about 0.8 MW in the first weeks to about 0.45 MW.
+# After the start-up transient, the production temperature declines slowly and
+# reaches 40 °C after about four decades, see the lifetime printed above. Since
+# the temperature changes by only a few hundredths of a degree per year at
+# this point, the lifetime is sensitive to small changes in the setup or the
+# numerics. The produced power declines in the same way, and is a bit more
+# than half of its initial value at the end of the 50 simulated years.
 
 # ## Lateral Section Analysis
 # We analyze the performance of the lateral sections in the AGS system by

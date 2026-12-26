@@ -145,6 +145,22 @@ end
     @test all(0 .< η .< 1)
     @test compute(RecoveryEfficiencyQoI(case, cumulative = true), case, res)[end] ≈ sum(dis) / sum(ch)
     @test compute(ChargedHeatQoI(case, cumulative = true), case, res) ≈ cumsum(ch)
+    @test compute(RecoveryEfficiencyQoI(case, total = true), case, res) ≈ sum(dis) / sum(ch)
+    @test_throws ErrorException RecoveryEfficiencyQoI(case, total = true, cumulative = true)
+    # Time series within each cycle: zero while charging, ends at the cycle value
+    η_t = compute(RecoveryEfficiencyQoI(case, time_series = true), case, res)
+    @test length(η_t) == length(case.dt)
+    for (k, c) in enumerate(storage_cycles(case))
+        @test all(iszero, η_t[periods[c.charge].steps])
+        @test η_t[last(periods[c.discharge].steps)] ≈ η[k]
+    end
+    # Rest after the last discharge is not part of a cycle
+    @test isnan(η_t[end])
+    # Cumulative time series: the cumulative value at the end of each cycle
+    η_ct = compute(RecoveryEfficiencyQoI(case, time_series = true, cumulative = true), case, res)
+    η_c = compute(RecoveryEfficiencyQoI(case, cumulative = true), case, res)
+    @test η_ct[[last(periods[c.discharge].steps) for c in storage_cycles(case)]] ≈ η_c
+    @test η_ct[end] ≈ sum(dis) / sum(ch)
     # Equal rates, but charge and discharge periods differ slightly in length
     @test all(0.9 .< compute(MassRecoveryQoI(case), case, res) .< 1.1)
 end

@@ -199,19 +199,23 @@ plot_well_results(results.wells)
 # recovered during discharge to heat stored during charge.
 states = results.states;
 
-# Set up plotting utilities for performance metrics
+# Set up plotting utilities for performance metrics. The panels share the
+# time axis, which is labeled only on the bottom panel.
 fig_wells = Figure(size = (800, 1000))
 lcolor = cgrad(:seaborn_icefire_gradient, 10, categorical = true)[8]
+num_panels = 4
 function make_axis(n, val, name)
     vmin, vmax = minimum(val), maximum(val)
     dv = vmax - vmin
     pad = 0.1 * dv
-    return Axis(
+    ax = Axis(
         fig_wells[n, 1],
         xlabel = "Time (years)",
         ylabel = name,
         limits = ((times[1], times[end]), (vmin - pad, vmax + pad)),
     )
+    n < num_panels && hidexdecorations!(ax, grid = false, ticks = false)
+    return ax
 end
 function plot_well_value!(ax, val, x = times)
     return lines!(ax, x, val, color = lcolor, linewidth = 3)
@@ -262,27 +266,31 @@ plot_well_value!(ax_power, power_mw)
 color_stages!(ax_power)
 
 # Plot energy recovery efficiency over discharge cycles: the heat recovered so
-# far in each discharge period relative to the heat stored in the preceding
-# charge period.
+# far in each discharge period relative to the heat stored in the charge
+# period of the same cycle. `RecoveryEfficiencyQoI` with `time_series = true`
+# gives this at every report step: it restarts at the beginning of each cycle,
+# is zero until the discharge starts, and ends at the efficiency of the cycle.
+# We use only the hot well (`wells = :Hot`). Otherwise the cold water the cold
+# well injects during discharge would count as recovered heat relative to the
+# initial aquifer temperature, so that the result would depend on the charge
+# and discharge temperatures as much as on the losses in the aquifer.
 ax_eta = make_axis(4, [-0.05, 1.05], "Efficiency (–)")
-energy = power .* qoi_step_lengths(case, results)
+η_t = compute(RecoveryEfficiencyQoI(case, wells = :Hot, time_series = true), case, results)
 for k in eachindex(cycles)
-    energy_ch = sum(energy[charge_steps[k]])
-    energy_dch = cumsum(-energy[discharge_steps[k]])
-    η = energy_dch ./ energy_ch
-    plot_well_value!(ax_eta, η, times[discharge_steps[k]])
+    plot_well_value!(ax_eta, η_t[discharge_steps[k]], times[discharge_steps[k]])
 end
 color_stages!(ax_eta)
 fig_wells
 
-# The recovery efficiency at the end of each cycle is given directly by
-# `RecoveryEfficiencyQoI`. Without `wells = :Hot`, the cold well would also be
-# included. The cold water it injects during discharge would then count as
-# recovered heat relative to the initial aquifer temperature, so that the
-# result would depend on the charge and discharge temperatures as much as on
-# the losses in the aquifer.
+# The recovery efficiency at the end of each cycle, the cumulative efficiency
+# over the cycles so far, and the total efficiency of the whole operation
+# (all heat recovered over all heat stored) are given by the same QoI.
 η = compute(RecoveryEfficiencyQoI(case, wells = :Hot), case, results)
+η_cum = compute(RecoveryEfficiencyQoI(case, wells = :Hot, cumulative = true), case, results)
+η_total = compute(RecoveryEfficiencyQoI(case, wells = :Hot, total = true), case, results)
 println("Recovery efficiency per cycle: ", round.(η, digits = 3))
+println("Cumulative recovery efficiency: ", round.(η_cum, digits = 3))
+println("Total recovery efficiency: ", round(η_total, digits = 3))
 
 # The efficiency improves with each cycle as the thermal plume matures and
 # losses decrease, from about 65% in the first year to about 79% by year five.
