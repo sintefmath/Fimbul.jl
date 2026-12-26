@@ -34,10 +34,7 @@ GWh = si_unit(:giga) * si_unit(:watt) * si_unit(:hour);
 # ### Define shared simulation parameters
 # These parameters are common to all three runs. We use a Cartesian tensor
 # mesh refined around the wells and fractures, with the horizontal well
-# sections and the fracture planes at cell centers. The alternative
-# unstructured mesh, extruded from a 2D mesh conforming to the well paths
-# (`mesh_type = :extruded`), gives grid orientation effects in the fracture
-# flow, which make the fractures perform differently. We also use the total
+# sections and the fracture planes at cell centers. We also use the total
 # energy formulation, which conserves the sum of thermal and gravitational
 # potential energy, so that the water rising in the production wells is not
 # heated by the drop in pressure.
