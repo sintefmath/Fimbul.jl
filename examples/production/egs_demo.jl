@@ -51,8 +51,7 @@ common_args = (
     rate = 9250meter^3 / day,               # Water injection rate
     temperature_inj = convert_to_si(25.0, :Celsius), # Injection temperature
     num_years = num_years,
-    hxy_min = 30.0,
-    mesh_type = :tensor, # Cartesian mesh refined around wells and fractures
+    mesh_args = (type = :tensor, hxy_min = 30.0), # Cartesian mesh refined around wells and fractures
     model_args = (energy_formulation = :total,), # Conserve thermal and potential energy
     schedule_args = (report_interval = si_unit(:year) / 4,),
 );

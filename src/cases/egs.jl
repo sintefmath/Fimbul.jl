@@ -204,25 +204,31 @@ well with branches coupled at a shared top node.
 - `temperature_inj = 25°C`: Injection temperature
 - `rate = 0.1 m³/s`: Total volumetric injection rate (at reference density 1000 kg/m³)
 - `num_years = 20`: Number of years to simulate
-- `hxy_min = missing`: Minimum cell size in the x-y plane [m]. Defaults to
-  `min(well_spacing / 3, fracture_radius / 4)` when `missing`.
-- `mesh_type = :extruded`: `:extruded` for an unstructured mesh extruded from a
-  2D mesh conforming to the well footprints (see `extruded_mesh`), or `:tensor`
-  for a Cartesian tensor mesh refined around the wells and fractures, with the
-  well laterals and (unrotated) fracture planes at cell centers. The tensor
-  mesh avoids the grid orientation effects of the extruded mesh.
-- `h_fracture = missing`: Cell size normal to the fracture planes for
-  `mesh_type = :tensor` [m]. Defaults to `hxy_min / 3`.
-- `h_max = missing`: Largest cell size for `mesh_type = :tensor` [m].
-  Defaults to `10 * hxy_min`.
-- `mesh_growth = 1.3`: Largest ratio between the sizes of neighboring cells
-  for `mesh_type = :tensor`.
 - `model_args = NamedTuple()`: Extra keyword arguments passed on to
   `JutulDarcy.setup_fractured_reservoir_model` (and from there to
   `setup_reservoir_model`), e.g. `(energy_formulation = :total,)` to conserve
   thermal and gravitational potential energy (see
   `JutulDarcy.add_thermal_to_model!`).
-- `mesh_args = NamedTuple()`: Extra keyword arguments forwarded to `extruded_mesh`
+- `mesh_args = NamedTuple()`: Mesh options, see below.
+
+# Mesh options
+The entries of `mesh_args` (all optional):
+- `type = :extruded`: `:extruded` for an unstructured mesh extruded from a 2D
+  mesh conforming to the well footprints (see `extruded_mesh`), or `:tensor`
+  for a Cartesian tensor mesh refined around the wells and fractures, with the
+  well laterals and (unrotated) fracture planes at cell centers. The tensor
+  mesh avoids the grid orientation effects of the extruded mesh.
+- `hxy_min = missing`: Minimum cell size in the x-y plane [m]. Defaults to
+  `min(well_spacing / 3, fracture_radius / 4)` when `missing`.
+- `h_fracture = missing`: Cell size normal to the fracture planes for
+  `type = :tensor` [m]. Defaults to `hxy_min / 3`.
+- `h_max = missing`: Largest cell size for `type = :tensor` [m]. Defaults to
+  `10 * hxy_min`.
+- `growth = 1.3`: Largest ratio between the sizes of neighboring cells for
+  `type = :tensor`.
+- Any other entries are passed on to `extruded_mesh` for `type = :extruded`.
+
+The keyword argument `hxy_min` is deprecated: use `mesh_args = (hxy_min = ...,)`.
 - `schedule_args = NamedTuple()`: Extra keyword arguments forwarded to
   `make_schedule` (e.g. `report_interval`)
 - `info_level = 0`: Verbosity level (0 = silent, 1 = progress messages)
@@ -245,11 +251,7 @@ function egs(
         temperature_inj = convert_to_si(25, :Celsius),
         rate = 100kilogram / second / (1000kilogram / meter^3),
         num_years = 20,
-        hxy_min::Union{Missing, Float64} = missing,
-        mesh_type = :extruded,
-        h_fracture = missing,
-        h_max = missing,
-        mesh_growth = 1.3,
+        hxy_min = missing,
         model_args = NamedTuple(),
         mesh_args = NamedTuple(),
         schedule_args = NamedTuple(),
@@ -315,8 +317,19 @@ function egs(
     z_wells = [maximum(traj[:, 3]) for traj in all_coords]
     x_wells = [mean(traj[:, 1])    for traj in all_coords]
 
+    # ── Mesh options ─────────────────────────────────────────────────────────
+    if !ismissing(hxy_min)
+        Base.depwarn("The keyword argument hxy_min of egs is deprecated, use mesh_args = (hxy_min = ...,)", :egs)
+        mesh_args = merge((hxy_min = hxy_min,), mesh_args)
+    end
+    mesh_defaults = (type = :extruded, hxy_min = missing, h_fracture = missing, h_max = missing, growth = 1.3)
+    mesh_args = merge(mesh_defaults, mesh_args)
+    mesh_type, hxy_min, h_fracture, h_max, mesh_growth =
+        mesh_args.type, mesh_args.hxy_min, mesh_args.h_fracture, mesh_args.h_max, mesh_args.growth
+    extruded_args = Base.structdiff(mesh_args, mesh_defaults)
+
     Δx_min = length(x_wells) > 1 ? minimum(abs.(diff(sort(x_wells)))) : 2.0 * fracture_radius
-    hxy_min = ismissing(hxy_min) ? min(Δx_min / 3.0, fracture_radius / 4.0) : hxy_min
+    hxy_min = ismissing(hxy_min) ? min(Δx_min / 3.0, fracture_radius / 4.0) : Float64(hxy_min)
 
     x_c = mean(x_wells)
     z_c = mean([p[3] for p in frac_positions])
@@ -348,7 +361,7 @@ function egs(
     # Shift cell constraints by hxy_min/2 so well coordinates don't land on cell boundaries
     cell_constraints = [c .+ hxy_min / 2 for c in cell_constraints]
 
-    mesh_type in (:extruded, :tensor) || error("mesh_type must be :extruded or :tensor, was :$mesh_type")
+    mesh_type in (:extruded, :tensor) || error("mesh_args.type must be :extruded or :tensor, was :$mesh_type")
     if mesh_type == :tensor
         info_level > 0 && @info "Building tensor mesh ($n_frac fractures, hxy_min = $hxy_min m)"
         msh, layers = egs_tensor_mesh(
@@ -366,7 +379,7 @@ function egs(
             hxy_min = hxy_min,
             hz = hz,
             offset_rel = 1.0,
-            mesh_args...
+            extruded_args...
         )
     end
 
